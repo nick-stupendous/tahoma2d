@@ -1,0 +1,39 @@
+Categories:
+  - Graphics
+License: BSD-3-Clause
+AuthorName: nick-stupendous
+Name: Tahoma2D Mobile
+Summary: Touch-first 2D flipbook and animation studio
+Description: |
+  Lightweight touch and stylus 2D animation shell built on a fork of Tahoma2D.
+SourceCode: https://github.com
+IssueTracker: https://github.com
+
+RepoType: git
+Repo: https://github.com
+
+AutoUpdateMode: Version
+UpdateCheckMode: Tags
+CurrentVersion: 0.1.0
+CurrentVersionCode: 1
+
+Builds:
+  - versionName: 0.1.0
+    versionCode: 1
+    commit: v0.1.0
+    subdir: toonz/sources/mobile
+    ndk: 26.1.10909125
+    gradle:
+      - yes
+    build:
+      - cmake -S . -B build -G Ninja
+        -DCMAKE_TOOLCHAIN_FILE=$$NDK$$/build/cmake/android.toolchain.cmake
+        -DANDROID_SDK_ROOT=$$SDK$$
+        -DANDROID_ABI=arm64-v8a
+        -DANDROID_PLATFORM=android-34
+        -DANDROID_STL=c++_shared
+        -DQT_HOST_PATH=$$QT_HOST$$
+        -DQt6_DIR=$$QT_ANDROID$$/lib/cmake/Qt6
+        -DCMAKE_FIND_ROOT_PATH=$$QT_ANDROID$$
+        -DCMAKE_SHARED_LINKER_FLAGS="-Wl,-z,max-page-size=16384 -Wl,--build-id=none"
+      - cmake --build build
