@@ -6,11 +6,11 @@ Name: Tahoma2D Mobile
 Summary: Touch-first 2D flipbook and animation studio
 Description: |
   Lightweight touch and stylus 2D animation shell built on a fork of Tahoma2D.
-SourceCode: https://github.com
-IssueTracker: https://github.com/issues
+SourceCode: https://github.com/nick-stupendous/tahoma2d
+IssueTracker: https://github.com/nick-stupendous/tahoma2d/issues
 
 RepoType: git
-Repo: https://github.com.git
+Repo: https://github.com/nick-stupendous/tahoma2d.git
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags
