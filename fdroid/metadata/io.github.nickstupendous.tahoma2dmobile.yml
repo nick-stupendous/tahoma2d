@@ -7,10 +7,10 @@ Summary: Touch-first 2D flipbook and animation studio
 Description: |
   Lightweight touch and stylus 2D animation shell built on a fork of Tahoma2D.
 SourceCode: https://github.com
-IssueTracker: https://github.com
+IssueTracker: https://github.com/issues
 
 RepoType: git
-Repo: https://github.com
+Repo: https://github.com.git
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags
