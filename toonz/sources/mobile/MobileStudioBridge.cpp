@@ -10,7 +10,6 @@
 
 #ifdef TAHOMA_HAS_ENGINE
 #include "tfilepath.h"
-#include "tframeid.h"
 #include "tpalette.h"
 #include "tstroke.h"
 #include "tvectorimage.h"
@@ -244,7 +243,7 @@ void MobileStudioBridge::endStroke() {
       const double cy = m_surfaceSize.height() * 0.5;
       for (const QPointF &pt : m_activeStrokePts)
         pts.emplace_back(pt.x() - cx, cy - pt.y(), m_brushSize);
-      TStroke *stroke = TStroke::create(pts);
+      TStroke *stroke = new TStroke(pts);
       stroke->setStyle(1);
       vi->addStroke(stroke);
       m_level->setDirtyFlag(true);

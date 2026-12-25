@@ -44,18 +44,15 @@ target_link_libraries(tahoma2d_mobile PRIVATE
 
 if(TAHOMA_HAS_ENGINE)
   set(TOONZ_INC "${CMAKE_CURRENT_SOURCE_DIR}/../include")
-  target_compile_definitions(tahoma2d_mobile PRIVATE TAHOMA_HAS_ENGINE=1)
+  target_compile_definitions(tahoma2d_mobile PRIVATE TAHOMA_HAS_ENGINE=1 LINUX TARGET_OS_LINUX TNZ_LITTLE_ENDIAN=1)
   target_include_directories(tahoma2d_mobile PRIVATE
+    "${TAHOMA_ENGINE_BUILD_DIR}/android_compat"
     "${TOONZ_INC}"
     "${TOONZ_INC}/toonz"
     "${TOONZ_INC}/toonzlib"
   )
   target_link_directories(tahoma2d_mobile PRIVATE
-    "${TAHOMA_ENGINE_BUILD_DIR}/tnzcore"
-    "${TAHOMA_ENGINE_BUILD_DIR}/tnzbase"
-    "${TAHOMA_ENGINE_BUILD_DIR}/tnzext"
-    "${TAHOMA_ENGINE_BUILD_DIR}/image"
-    "${TAHOMA_ENGINE_BUILD_DIR}/toonzlib"
+    "${TAHOMA_ENGINE_BUILD_DIR}/lib/tahoma2d"
   )
   target_link_libraries(tahoma2d_mobile PRIVATE
     toonzlib
