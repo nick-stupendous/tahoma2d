@@ -61,4 +61,11 @@ if(TAHOMA_HAS_ENGINE)
     tnzbase
     tnzcore
   )
+  set_property(TARGET tahoma2d_mobile APPEND PROPERTY QT_ANDROID_EXTRA_LIBS
+    "${TAHOMA_ENGINE_BUILD_DIR}/lib/tahoma2d/libtnzcore.so"
+    "${TAHOMA_ENGINE_BUILD_DIR}/lib/tahoma2d/libtnzbase.so"
+    "${TAHOMA_ENGINE_BUILD_DIR}/lib/tahoma2d/libtnzext.so"
+    "${TAHOMA_ENGINE_BUILD_DIR}/lib/tahoma2d/libimage.so"
+    "${TAHOMA_ENGINE_BUILD_DIR}/lib/tahoma2d/libtoonzlib.so"
+  )
 endif()
