@@ -8,6 +8,12 @@
 #include <QString>
 #include <QTimer>
 #include <QVector>
+#include <memory>
+
+#ifdef TAHOMA_HAS_ENGINE
+class ToonzScene;
+class TXshSimpleLevel;
+#endif
 
 class MobileStudioBridge : public QObject {
   Q_OBJECT
@@ -20,9 +26,11 @@ class MobileStudioBridge : public QObject {
   Q_PROPERTY(bool playing READ playing NOTIFY playingChanged)
   Q_PROPERTY(bool onionSkin READ onionSkin WRITE setOnionSkin NOTIFY onionSkinChanged)
   Q_PROPERTY(bool penOnly READ penOnly WRITE setPenOnly NOTIFY penOnlyChanged)
+  Q_PROPERTY(QString scenePath READ scenePath NOTIFY scenePathChanged)
 
 public:
   explicit MobileStudioBridge(QObject *parent = nullptr);
+  ~MobileStudioBridge() override;
 
   QString activeTool() const { return m_activeTool; }
   void setActiveTool(const QString &tool);
@@ -48,6 +56,8 @@ public:
   bool penOnly() const { return m_penOnly; }
   void setPenOnly(bool enabled);
 
+  QString scenePath() const { return m_scenePath; }
+
   void ensureSurfaceSize(const QSize &size);
   const QImage &currentImage() const;
   const QImage *prevImage() const;
@@ -59,6 +69,8 @@ public:
   Q_INVOKABLE void redo();
   Q_INVOKABLE void addFrame();
   Q_INVOKABLE void togglePlay();
+  Q_INVOKABLE bool saveScene(const QString &tnzPath = QString());
+  Q_INVOKABLE bool loadScene(const QString &tnzPath);
 
 signals:
   void activeToolChanged();
@@ -70,12 +82,15 @@ signals:
   void playingChanged();
   void onionSkinChanged();
   void penOnlyChanged();
+  void scenePathChanged();
   void canvasDirty(const QRect &dirtyRect);
   void canvasReset();
 
 private:
   QImage makeBlankFrame() const;
   void pushUndoSnapshot();
+  void initEngineScene();
+  void syncEngineFrameToImage(int frameIndex);
 
   QSize m_surfaceSize = QSize(720, 1600);
   QString m_activeTool = QStringLiteral("brush");
@@ -88,8 +103,15 @@ private:
   bool m_penOnly = false;
   bool m_stroking = false;
   QPointF m_lastPt;
+  QVector<QPointF> m_activeStrokePts;
   QVector<QImage> m_frames;
   QVector<QImage> m_undoStack;
   QVector<QImage> m_redoStack;
+  QString m_scenePath;
   QTimer m_playTimer;
+
+#ifdef TAHOMA_HAS_ENGINE
+  std::unique_ptr<ToonzScene> m_scene;
+  TXshSimpleLevel *m_level = nullptr;
+#endif
 };

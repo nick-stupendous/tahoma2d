@@ -1,9 +1,12 @@
 cmake_minimum_required(VERSION 3.21)
-project(Tahoma2DMobile VERSION 0.1.0 LANGUAGES C CXX)
+project(Tahoma2DMobile VERSION 0.2.0 LANGUAGES C CXX)
 
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+option(TAHOMA_HAS_ENGINE "Link Tahoma2D tnzcore/toonzlib engine targets" OFF)
+set(TAHOMA_ENGINE_BUILD_DIR "" CACHE PATH "Path to built Tahoma2D engine directory")
 
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Quick QuickControls2 OpenGL)
 qt_policy(SET QTP0001 NEW)
@@ -18,8 +21,8 @@ qt_add_executable(tahoma2d_mobile
 
 set_target_properties(tahoma2d_mobile PROPERTIES
   QT_ANDROID_PACKAGE_NAME "io.github.nickstupendous.tahoma2dmobile"
-  QT_ANDROID_VERSION_NAME "0.1.0"
-  QT_ANDROID_VERSION_CODE 1
+  QT_ANDROID_VERSION_NAME "0.2.0"
+  QT_ANDROID_VERSION_CODE 2
   QT_ANDROID_MIN_SDK_VERSION 26
   QT_ANDROID_TARGET_SDK_VERSION 34
 )
@@ -38,3 +41,27 @@ target_link_libraries(tahoma2d_mobile PRIVATE
   Qt6::QuickControls2
   Qt6::OpenGL
 )
+
+if(TAHOMA_HAS_ENGINE)
+  set(TOONZ_INC "${CMAKE_CURRENT_SOURCE_DIR}/../include")
+  target_compile_definitions(tahoma2d_mobile PRIVATE TAHOMA_HAS_ENGINE=1)
+  target_include_directories(tahoma2d_mobile PRIVATE
+    "${TOONZ_INC}"
+    "${TOONZ_INC}/toonz"
+    "${TOONZ_INC}/toonzlib"
+  )
+  target_link_directories(tahoma2d_mobile PRIVATE
+    "${TAHOMA_ENGINE_BUILD_DIR}/tnzcore"
+    "${TAHOMA_ENGINE_BUILD_DIR}/tnzbase"
+    "${TAHOMA_ENGINE_BUILD_DIR}/tnzext"
+    "${TAHOMA_ENGINE_BUILD_DIR}/image"
+    "${TAHOMA_ENGINE_BUILD_DIR}/toonzlib"
+  )
+  target_link_libraries(tahoma2d_mobile PRIVATE
+    toonzlib
+    image
+    tnzext
+    tnzbase
+    tnzcore
+  )
+endif()
