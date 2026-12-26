@@ -2266,7 +2266,11 @@ ApplicationWindow {
                   : (root.isLandscape ? toolDock.right : parent.left)
     anchors.right: parent.right
     height: root.isLandscape ? 38 : 60
-    color: "#323232"
+    gradient: Gradient {
+      orientation: root.width >= root.height ? Gradient.Horizontal : Gradient.Vertical
+      GradientStop { position: 0.0; color: "#F7B973" }
+      GradientStop { position: 1.0; color: "#F39360" }
+    }
     border.color: "#1B1B1B"
     border.width: 1
     anchors.bottom: root.isLandscape ? flipbookDrawer.top : toolDock.top
