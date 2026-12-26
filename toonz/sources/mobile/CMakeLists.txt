@@ -9,6 +9,9 @@ option(TAHOMA_HAS_ENGINE "Link Tahoma2D tnzcore/toonzlib engine targets" OFF)
 set(TAHOMA_ENGINE_BUILD_DIR "" CACHE PATH "Path to built Tahoma2D engine directory")
 
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Quick QuickControls2 OpenGL)
+if(COMMAND qt_policy)
+  qt_policy(SET QTP0002 NEW)
+endif()
 qt_policy(SET QTP0001 NEW)
 
 qt_add_executable(tahoma2d_mobile
@@ -62,10 +65,17 @@ if(TAHOMA_HAS_ENGINE)
     tnzcore
   )
   set_property(TARGET tahoma2d_mobile APPEND PROPERTY QT_ANDROID_EXTRA_LIBS
+    "/home/nick/Qt/6.8.3/android_arm64_v8a/lib/libQt6Widgets_arm64-v8a.so"
+    "/usr/lib/android-sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/lib/clang/17/lib/linux/aarch64/libomp.so"
     "${TAHOMA_ENGINE_BUILD_DIR}/lib/tahoma2d/libtnzcore.so"
     "${TAHOMA_ENGINE_BUILD_DIR}/lib/tahoma2d/libtnzbase.so"
     "${TAHOMA_ENGINE_BUILD_DIR}/lib/tahoma2d/libtnzext.so"
     "${TAHOMA_ENGINE_BUILD_DIR}/lib/tahoma2d/libimage.so"
     "${TAHOMA_ENGINE_BUILD_DIR}/lib/tahoma2d/libtoonzlib.so"
   )
+endif()
+
+if(ANDROID)
+  set_property(TARGET tahoma2d_mobile PROPERTY QT_ANDROID_PACKAGE_SOURCE_DIR
+               "${CMAKE_CURRENT_SOURCE_DIR}/android")
 endif()
