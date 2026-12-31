@@ -141,6 +141,10 @@ public:
   void setActiveFontFamily(const QString &family);
   Q_INVOKABLE QString pollImportedFile();
   Q_INVOKABLE QStringList recentSceneFiles();
+  Q_INVOKABLE QString lastSavedScene();
+  Q_INVOKABLE void resizeSelectionRegion(qreal nx, qreal ny, qreal nw, qreal nh, qreal newW, qreal newH);
+  Q_INVOKABLE void deleteFrameRange(int fromFrame1Based, int toFrame1Based);
+  Q_INVOKABLE void duplicateFrameRange(int fromFrame1Based, int toFrame1Based, int repeatCount = 1);
   Q_INVOKABLE void clearRecentSceneFiles();
   Q_INVOKABLE QStringList recentLevelFiles();
   Q_INVOKABLE void clearRecentLevelFiles();
@@ -237,7 +241,7 @@ private:
 
   QSize m_surfaceSize = QSize(720, 1600);
   QString m_activeTool = QStringLiteral("brush");
-  QColor m_brushColor = QColor(QStringLiteral("#23212C"));
+  QColor m_brushColor = QColor(0, 0, 0, 255);
   qreal m_brushSize = 7.0;
   int m_currentFrame = 0;
   int m_fps = 12;
@@ -264,6 +268,7 @@ private:
   bool m_onionPrev = true;
   bool m_onionNext = true;
   bool m_micRecording = false;
+  qint64 m_lastEmitMs = 0;
   QString m_activeAudioFile;
   QVector<QPolygonF> m_vectorStrokes;
   QStringList m_columnNames = {QStringLiteral("Col1")};

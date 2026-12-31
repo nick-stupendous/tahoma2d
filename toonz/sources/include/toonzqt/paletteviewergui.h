@@ -361,7 +361,7 @@ signals:
 protected:
   void paintEvent(QPaintEvent *) override;
 
-  void enterEvent(QEvent *event) override;
+  void enterEvent(QEvent *event);
   void leaveEvent(QEvent *event) override;
 
   void mousePressEvent(QMouseEvent *event) override;

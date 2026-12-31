@@ -15,7 +15,7 @@
 
 #include "InputParam.h"
 
-#define P(d) tmsg_info(" - %d -\n", d)
+// disabled macro P(d) conflicting with Qt6 qcomparehelpers.h
 
 template <class EParam>
 class CParams {

@@ -1,3 +1,4 @@
+#include <GL/glu.h>
 
 
 #ifndef TCG_TRIANGULATE_H

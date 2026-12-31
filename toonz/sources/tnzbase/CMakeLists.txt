@@ -142,4 +142,4 @@ elseif(BUILD_ENV_UNIXLIKE)
     _find_toonz_library(EXTRA_LIBS "tnzcore")
 endif()
 
-target_link_libraries(tnzbase Qt5::Core Qt5::Gui ${EXTRA_LIBS})
+target_link_libraries(tnzbase Qt6::Core Qt6::Gui ${EXTRA_LIBS})

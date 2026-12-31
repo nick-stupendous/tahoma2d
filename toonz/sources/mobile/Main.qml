@@ -4,6 +4,20 @@ import TahomaMobile
 
 ApplicationWindow {
   id: root
+  property double lastPaintMs: 0
+  property real lastPaintMoveX: -999
+  property real lastPaintMoveY: -999
+  property string activeVectorPreset: "Plain"
+  property string activeTexturePreset: "none"
+  property string activeRasterPreset: "brush"
+  property bool autopaintLines: false
+  property int styleAlpha: 255
+  property string styleEditorTab: "Color"
+  property real hexVal: 0.15
+  property real hexSat: 0.0
+  property real hexHue: 0.0
+  property bool pinchActive: false
+  property double lastStrokeStartMs: 0
   property real openMenuAnchorX: 4.0
   property real openMenuAnchorRight: 64.0
   property bool experimentalLabsEnabled: false
@@ -253,7 +267,7 @@ ApplicationWindow {
   property real mixG: 0.11
   property real mixB: 0.14
   property var paletteColors: [
-    "#1E1B24", "#FFFDF7", "#D95D39", "#3B7A57",
+    "#000000", "#FFFDF7", "#D95D39", "#3B7A57",
     "#2E5EAA", "#F2C14E", "#8E5572", "#6C757D"
   ]
 
@@ -649,6 +663,13 @@ ApplicationWindow {
   }
 
   Component.onCompleted: {
+    const lastP = appStudio.lastSavedScene()
+    if (lastP && lastP.length > 0) {
+      appStudio.loadScene(lastP)
+      root.stripRevision += 1
+      root.statusBanner = "Restored: " + lastP.split("/").pop()
+    }
+
     appStudio.brushColor = "#1E1B24"
     appStudio.brushSize = 8.27
     appStudio.requestRuntimePermissions()
@@ -1944,9 +1965,10 @@ ApplicationWindow {
 
           MouseArea {
             id: paintArea
+      z: 10
             anchors.fill: parent
             acceptedButtons: Qt.AllButtons
-            preventStealing: true
+            preventStealing: false
             property bool drawing: false
             property real startX: 0.0
             property real startY: 0.0
@@ -1961,6 +1983,15 @@ ApplicationWindow {
             }
 
             onPressed: (mouse) => {
+                root.pinchActive = false
+                root.lastStrokeStartMs = Date.now()
+                const tLow = String(appStudio.activeTool || "").toLowerCase()
+                if (tLow.indexOf("select") !== -1) {
+                  selectMarquee.beginAt(mouse.x, mouse.y)
+                } else if (tLow.indexOf("type") === -1 && tLow.indexOf("text") === -1) {
+                  selectMarquee.visible = false
+                  liveStrokePreview.startAt(mouse.x, mouse.y)
+                }
               if (boardPinch.active)
                 return
               if (appStudio.activeTool === "hand") {
@@ -1987,6 +2018,19 @@ ApplicationWindow {
             }
 
             onPositionChanged: (mouse) => {
+                if (Math.hypot(mouse.x - root.lastPaintMoveX, mouse.y - root.lastPaintMoveY) < 1.5) return
+                root.lastPaintMoveX = mouse.x
+                const nowT = Date.now()
+                if (nowT - root.lastPaintMs < 16) return
+                root.lastPaintMs = nowT
+                root.lastPaintMoveY = mouse.y
+                const tMove = String(appStudio.activeTool || "").toLowerCase()
+                if (tMove.indexOf("select") !== -1) {
+                  selectMarquee.updateTo(mouse.x, mouse.y)
+                } else if (tMove.indexOf("type") === -1 && tMove.indexOf("text") === -1) {
+                  liveStrokePreview.addPoint(mouse.x, mouse.y)
+                }
+                if (root.pinchActive) return
               if (!pressed || boardPinch.active)
                 return
               if (appStudio.activeTool === "hand") {
@@ -2009,7 +2053,8 @@ ApplicationWindow {
               } else if (drawing) {
                 const p = toBuf(mouse.x, mouse.y)
                 if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0) {
-                  appStudio.endStroke()
+                  liveStrokePreview.clear()
+                appStudio.endStroke()
                   drawing = false
                   root.stripRevision += 1
                 } else {
@@ -2030,6 +2075,7 @@ ApplicationWindow {
                 return
               }
               if (drawing) {
+                liveStrokePreview.clear()
                 appStudio.endStroke()
                 drawing = false
                 root.stripRevision += 1
@@ -2041,11 +2087,330 @@ ApplicationWindow {
 
             onCanceled: {
               if (drawing) {
+                liveStrokePreview.clear()
                 appStudio.endStroke()
                 drawing = false
               }
             }
           }
+
+
+    Rectangle {
+      id: selectMarquee
+      z: 12
+      visible: false
+      color: "#224a90e2"
+      border.color: "#4a90e2"
+      border.width: 1.5
+      property real startX: 0
+      property real startY: 0
+
+      function beginAt(x, y) {
+        startX = x
+        startY = y
+        this.x = x
+        this.y = y
+        width = 0
+        height = 0
+        visible = true
+      }
+
+      function updateTo(x, y) {
+        if (!visible)
+          return
+        this.x = Math.min(startX, x)
+        this.y = Math.min(startY, y)
+        width = Math.abs(x - startX)
+        height = Math.abs(y - startY)
+      }
+
+      property real origW: 0
+      property real origH: 0
+
+      Rectangle {
+        id: resizeCornerHandle
+        width: 18
+        height: 18
+        radius: 3
+        color: "#4a90e2"
+        border.color: "#ffffff"
+        border.width: 1.5
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.margins: -9
+        visible: selectMarquee.visible && selectMarquee.width >= 8 && selectMarquee.height >= 8
+
+        MouseArea {
+          anchors.fill: parent
+          anchors.margins: -8
+          preventStealing: true
+          property real pressGlobalX: 0
+          property real pressGlobalY: 0
+          onPressed: (mouse) => {
+            const pt = mapToItem(paintArea, mouse.x, mouse.y)
+            pressGlobalX = pt.x
+            pressGlobalY = pt.y
+            selectMarquee.origW = selectMarquee.width
+            selectMarquee.origH = selectMarquee.height
+          }
+          onPositionChanged: (mouse) => {
+            const pt = mapToItem(paintArea, mouse.x, mouse.y)
+            selectMarquee.width = Math.max(8, selectMarquee.origW + (pt.x - pressGlobalX))
+            selectMarquee.height = Math.max(8, selectMarquee.origH + (pt.y - pressGlobalY))
+          }
+          onReleased: {
+            if (paintArea.width > 0 && paintArea.height > 0 &&
+                selectMarquee.origW >= 4 && selectMarquee.origH >= 4) {
+              appStudio.resizeSelectionRegion(
+                  selectMarquee.x / paintArea.width,
+                  selectMarquee.y / paintArea.height,
+                  selectMarquee.origW / paintArea.width,
+                  selectMarquee.origH / paintArea.height,
+                  selectMarquee.width / paintArea.width,
+                  selectMarquee.height / paintArea.height)
+              root.stripRevision += 1
+            }
+          }
+        }
+      }
+    }
+
+
+
+
+    Popup {
+      id: deleteFramesPopup
+      anchors.centerIn: parent
+      width: 280
+      modal: true
+      padding: 14
+
+      Column {
+        width: parent.width
+        spacing: 10
+
+        Text {
+          text: "Delete Frame Range (1-based)"
+          font.bold: true
+        }
+
+        Row {
+          spacing: 8
+          TextField {
+            id: delFromField
+            width: 110
+            placeholderText: "From (e.g. 90)"
+            inputMethodHints: Qt.ImhDigitsOnly
+            text: "90"
+          }
+          TextField {
+            id: delToField
+            width: 110
+            placeholderText: "To (e.g. 90)"
+            inputMethodHints: Qt.ImhDigitsOnly
+            text: "90"
+          }
+        }
+
+        Row {
+          spacing: 8
+          Rectangle {
+            width: 84
+            height: 28
+            radius: 4
+            color: "#3a3d42"
+            border.color: "#5a5f66"
+            border.width: 1
+            Text {
+              anchors.centerIn: parent
+              text: "Delete"
+              color: "#e6e6e6"
+              font.pixelSize: 12
+            }
+            MouseArea {
+              anchors.fill: parent
+              onClicked: {
+                const a = parseInt(delFromField.text, 10)
+                const b = parseInt(delToField.text, 10)
+                if (!isNaN(a)) {
+                  appStudio.deleteFrameRange(a, isNaN(b) ? a : b)
+                  root.stripRevision += 1
+                  root.statusBanner = "Deleted frames " + a + "–" + (isNaN(b) ? a : b)
+                }
+                deleteFramesPopup.close()
+              }
+            }
+          }
+          Rectangle {
+            width: 84
+            height: 28
+            radius: 4
+            color: "#2b2d30"
+            border.color: "#4a4e54"
+            border.width: 1
+            Text {
+              anchors.centerIn: parent
+              text: "Cancel"
+              color: "#cccccc"
+              font.pixelSize: 12
+            }
+            MouseArea {
+              anchors.fill: parent
+              onClicked: deleteFramesPopup.close()
+            }
+          }
+        }
+      }
+    }
+
+    Canvas {
+      id: liveStrokePreview
+      anchors.fill: paintArea
+      z: 11
+      renderStrategy: Canvas.Cooperative
+      property bool needsClear: false
+      property bool hasLast: false
+      property real lastX: 0
+      property real lastY: 0
+      property real curX: 0
+      property real curY: 0
+      property bool isDot: false
+
+      function startAt(x, y) {
+        if (root.pinchActive) {
+          clear()
+          return
+        }
+        const sx = width > 0 ? (Math.round((x / width) * 1280.0) / 1280.0) * width : x
+        const sy = height > 0 ? (Math.round((y / height) * 720.0) / 720.0) * height : y
+        hasLast = true
+        lastX = sx
+        lastY = sy
+        curX = sx
+        curY = sy
+        isDot = true
+        requestPaint()
+      }
+
+      function addPoint(x, y) {
+        if (root.pinchActive || !hasLast)
+          return
+        if (Math.hypot(x - curX, y - curY) < 1.25)
+          return
+        const sx = width > 0 ? (Math.round((x / width) * 1280.0) / 1280.0) * width : x
+        const sy = height > 0 ? (Math.round((y / height) * 720.0) / 720.0) * height : y
+        lastX = curX
+        lastY = curY
+        curX = sx
+        curY = sy
+        isDot = false
+        requestPaint()
+      }
+
+      function clear() {
+        hasLast = false
+        isDot = false
+        needsClear = true
+        requestPaint()
+      }
+
+      onPaint: {
+        const ctx = getContext("2d")
+        if (needsClear) {
+          ctx.clearRect(0, 0, width, height)
+          needsClear = false
+        }
+        if (!hasLast)
+          return
+        const toolLow = String(appStudio.activeTool || "").toLowerCase()
+        if (toolLow.indexOf("eras") !== -1 || toolLow.indexOf("fill") !== -1 ||
+            toolLow.indexOf("type") !== -1 || toolLow.indexOf("text") !== -1 ||
+            toolLow.indexOf("select") !== -1)
+          return
+        const lw = Math.max(1.0, appStudio.brushSize * (width / 1280.0))
+        ctx.save()
+        ctx.fillStyle = String(appStudio.brushColor)
+        ctx.strokeStyle = String(appStudio.brushColor)
+        if (isDot) {
+          ctx.beginPath()
+          ctx.arc(curX, curY, Math.max(0.75, lw * 0.5), 0, Math.PI * 2.0)
+          ctx.fill()
+        } else {
+          ctx.lineWidth = lw
+          ctx.lineCap = "round"
+          ctx.lineJoin = "round"
+          ctx.beginPath()
+          ctx.moveTo(lastX, lastY)
+          ctx.lineTo(curX, curY)
+          ctx.stroke()
+        }
+        ctx.restore()
+      }
+    }
+
+    MultiPointTouchArea {
+      id: boardTwoFingerTouch
+      anchors.fill: parent
+      z: 0
+      mouseEnabled: false
+      minimumTouchPoints: 2
+      maximumTouchPoints: 2
+
+      property real startDist: 1.0
+      property real startZoom: 1.0
+      property real startPanX: 0.0
+      property real startPanY: 0.0
+      property real startMidX: 0.0
+      property real startMidY: 0.0
+
+      onPressed: (touchPoints) => {
+        if (touchPoints.length < 2)
+          return
+        root.pinchActive = true
+        const p0 = touchPoints[0]
+        const p1 = touchPoints[1]
+        startDist = Math.max(12.0, Math.hypot(p1.sceneX - p0.sceneX, p1.sceneY - p0.sceneY))
+        startZoom = Math.max(0.25, root.viewerZoom)
+        startPanX = root.viewerPanX
+        startPanY = root.viewerPanY
+        startMidX = (p0.sceneX + p1.sceneX) * 0.5
+        startMidY = (p0.sceneY + p1.sceneY) * 0.5
+        if ((Date.now() - root.lastStrokeStartMs) < 600) {
+          appStudio.endStroke()
+          appStudio.undo()
+          root.lastStrokeStartMs = 0
+          root.stripRevision += 1
+        }
+        if (typeof drawing !== "undefined")
+          drawing = false
+      }
+
+      onUpdated: (touchPoints) => {
+        if (touchPoints.length < 2)
+          return
+        const p0 = touchPoints[0]
+        const p1 = touchPoints[1]
+        const dist = Math.max(12.0, Math.hypot(p1.sceneX - p0.sceneX, p1.sceneY - p0.sceneY))
+        const nextZoom = Math.max(0.25, Math.min(8.0, startZoom * (dist / startDist)))
+        if (Math.abs(nextZoom - root.viewerZoom) > 0.002)
+          root.viewerZoom = nextZoom
+        const midX = (p0.sceneX + p1.sceneX) * 0.5
+        const midY = (p0.sceneY + p1.sceneY) * 0.5
+        root.viewerPanX = startPanX + (midX - startMidX)
+        root.viewerPanY = startPanY + (midY - startMidY)
+      }
+
+      onReleased: (touchPoints) => {
+        if (root.pinchActive) {
+          root.pinchActive = false
+          root.statusBanner = "Zoom: " + Math.round(root.viewerZoom * 100) + "%"
+        }
+      }
+
+      onCanceled: {
+        root.pinchActive = false
+      }
+    }
         }
       }
 
@@ -2440,13 +2805,49 @@ ApplicationWindow {
           }
         }
       }
+      Row {
+        id: inlineLevelNameControl
+        anchors.verticalCenter: parent.verticalCenter
+        spacing: 2
+
+        Text {
+          anchors.verticalCenter: parent.verticalCenter
+          text: "lvl"
+          color: "#CCCCCC"
+          font.pixelSize: 10
+        }
+        TextField {
+          id: liveLevelNameField
+          width: 48
+          height: 22
+          padding: 1
+          color: "#FFFFFF"
+          font.pixelSize: 11
+          horizontalAlignment: Text.AlignHCenter
+          text: root.smLevelName
+          onEditingFinished: {
+            const cleaned = text.trim()
+            if (cleaned.length > 0)
+              root.smLevelName = cleaned
+            text = root.smLevelName
+            root.stripRevision += 1
+            root.statusBanner = "Level: " + root.smLevelName
+          }
+          background: Rectangle {
+            radius: 2
+            color: "#1F1F1F"
+            border.color: "#B85BA4"
+            border.width: 1
+          }
+        }
+      }
+
 
 
         StudioBtn {
           height: 30
           text: "|>"
           onClicked: appStudio.currentFrame = Math.min(appStudio.frameCount - 1, appStudio.currentFrame + 1)
-        }
         StudioBtn {
           height: 30
           text: ">|"
@@ -2523,6 +2924,105 @@ ApplicationWindow {
   }
 
   // Tool dock (vertical left rail in landscape, horizontal bottom bar in portrait)
+  }
+
+  Row {
+    id: frameActionRow
+    z: 60
+    spacing: 4
+    anchors.left: parent.left
+    anchors.leftMargin: 8
+    anchors.bottom: toolDock.top
+    anchors.bottomMargin: 4
+    Rectangle {
+      id: removeFrameBtn
+      width: 58
+      height: 24
+      radius: 3
+      color: remMa.pressed ? "#4f7cc4" : "#2d3035"
+      border.color: remMa.pressed ? "#a8c7fa" : "#525760"
+      border.width: 1
+      Text {
+        anchors.centerIn: parent
+        text: "- Frame"
+        color: remMa.pressed ? "#ffffff" : "#dcdcdc"
+        font.pixelSize: 10
+        font.bold: remMa.pressed
+      }
+      MouseArea {
+        id: remMa
+        anchors.fill: parent
+        preventStealing: true
+        onClicked: {
+          const cur = (typeof appStudio.currentFrame === "number")
+              ? (appStudio.currentFrame + 1)
+              : 1
+          appStudio.deleteFrameRange(cur, cur)
+          root.stripRevision += 1
+          root.statusBanner = "Removed frame " + cur
+        }
+      }
+    }
+    Rectangle {
+      id: dupFrameBtn
+      width: 50
+      height: 24
+      radius: 3
+      color: dupMa.pressed ? "#4f7cc4" : "#2d3035"
+      border.color: dupMa.pressed ? "#a8c7fa" : "#525760"
+      border.width: 1
+      Text {
+        anchors.centerIn: parent
+        text: "+ Dup"
+        color: dupMa.pressed ? "#ffffff" : "#dcdcdc"
+        font.pixelSize: 10
+        font.bold: dupMa.pressed
+      }
+      MouseArea {
+        id: dupMa
+        anchors.fill: parent
+        preventStealing: true
+        onClicked: {
+          const cur = (typeof appStudio.currentFrame === "number")
+              ? (appStudio.currentFrame + 1)
+              : 1
+          appStudio.duplicateFrameRange(cur, cur)
+          root.stripRevision += 1
+          root.statusBanner = "Duplicated frame " + cur
+        }
+      }
+    }
+    Rectangle {
+      id: dup2FrameBtn
+      width: 44
+      height: 24
+      radius: 3
+      color: dup2Ma.pressed ? "#4f7cc4" : "#2d3035"
+      border.color: dup2Ma.pressed ? "#a8c7fa" : "#525760"
+      border.width: 1
+      Text {
+        anchors.centerIn: parent
+        text: "+ 2x"
+        color: dup2Ma.pressed ? "#ffffff" : "#dcdcdc"
+        font.pixelSize: 10
+        font.bold: dup2Ma.pressed
+      }
+      MouseArea {
+        id: dup2Ma
+        anchors.fill: parent
+        preventStealing: true
+        onClicked: {
+          const cur = (typeof appStudio.currentFrame === "number")
+              ? (appStudio.currentFrame + 1)
+              : 1
+          appStudio.duplicateFrameRange(cur, cur, 2)
+          root.stripRevision += 1
+          root.statusBanner = "Duplicated frame " + cur + " (2x)"
+        }
+      }
+    }
+  }
+
   Rectangle {
     id: toolDock
     visible: root.activeRoom !== "FX" && root.activeRoom !== "Browser"
@@ -2916,6 +3416,8 @@ ApplicationWindow {
 
           MouseArea {
             anchors.fill: parent
+            z: 51
+            preventStealing: true
             onClicked: {
               if (modelData.id !== "type") root.typePromptOpen = false; appStudio.activeTool = modelData.id
               root.overflowToolsOpen = false
@@ -2999,6 +3501,8 @@ ApplicationWindow {
 
           MouseArea {
             anchors.fill: parent
+            z: 51
+            preventStealing: true
             onClicked: {
               if (modelData.key === "thirds")
                 root.optRuleOfThirds = !root.optRuleOfThirds
@@ -3239,6 +3743,8 @@ ApplicationWindow {
     anchors.bottomMargin: 6
     z: 25
 
+
+
     Row {
       x: 10
       y: 8
@@ -3319,6 +3825,8 @@ ApplicationWindow {
           border.width: appStudio.brushColor.toString() === modelData ? 2 : 1
           MouseArea {
             anchors.fill: parent
+            z: 51
+            preventStealing: true
             onClicked: {
               root.secondaryColor = appStudio.brushColor
               appStudio.brushColor = modelData
@@ -3524,7 +4032,10 @@ ApplicationWindow {
         StudioBtn {
           height: 30
           text: "Save Scene"
-          onClicked: appStudio.saveScene()
+          onClicked: {
+            appStudio.saveScene()
+            root.stripRevision += 1
+          }
         }
       }
 
@@ -3565,11 +4076,11 @@ ApplicationWindow {
             width: parent.width
             spacing: 8
             Repeater {
-              model: appStudio.projectScenes
+              model: (root.stripRevision >= 0 ? appStudio.recentSceneFiles() : [])
               delegate: StudioBtn {
                 width: parent.width
                 height: 36
-                text: modelData + " [" + appStudio.currentProject + "]"
+                text: (String(modelData).split("/").pop().replace(".tnz", "") + " [sandbox]")
                 onClicked: {
                   appStudio.openProjectScene(modelData)
                   root.stripRevision += 1
@@ -3587,7 +4098,7 @@ ApplicationWindow {
           spacing: 8
 
           Text {
-            text: "Scene Name:"
+            text: (String(modelData).split("/").pop().replace(".tnz", "") + " [sandbox]")
             color: "#DCDCDC"
             font.pixelSize: 12
           }
@@ -3595,7 +4106,7 @@ ApplicationWindow {
             id: newSceneNameField
             width: parent.width
             height: 34
-            text: "untitled" + (appStudio.projectScenes.length + 1)
+            text: (String(modelData).split("/").pop().replace(".tnz", "") + " [sandbox]")
             color: "#FFFFFF"
             background: Rectangle {
               radius: 3
@@ -4930,6 +5441,10 @@ ApplicationWindow {
         root.startupOpen = true
         root.statusBanner = "Saved & returned to Start screen"
         return
+      case "Save":
+      case "Delete Frames...":
+        deleteFramesPopup.open()
+        break
       case "Save All":
       case "Save Scene":
       case "Save Default Settings":
@@ -6074,6 +6589,546 @@ ApplicationWindow {
         appStudio.setRigKeyframe(appStudio.currentFrame, (root.rigPtX - 0.5) * 90.0, 0.0, 0.0)
         appStudio.resetRigSource()
         root.activeRigMode = ""
+      }
+    }
+  }
+
+
+
+  Rectangle {
+    id: tahomaHexColorPanel
+    visible: root.paletteOpen === true || root.hexWheelOpen === true
+    width: 256
+    height: 332
+    radius: 3
+    color: "#383838"
+    border.color: "#1B1B1B"
+    border.width: 1
+    x: 8
+    y: 62
+    z: 220
+
+    function syncBrushColor() {
+      appStudio.brushColor = Qt.hsva(
+        Math.max(0.0, Math.min(0.9999, root.hexHue)),
+        Math.max(0.0, Math.min(1.0, root.hexSat)),
+        Math.max(0.0, Math.min(1.0, root.hexVal)),
+        Math.max(0.0, Math.min(1.0, root.styleAlpha / 255.0))
+      )
+      appStudio.brushOpacityMax = Math.round((root.styleAlpha / 255.0) * 100)
+      hexRingCanvas.requestPaint()
+      svTriCanvas.requestPaint()
+    }
+
+    MouseArea {
+      anchors.fill: parent
+      acceptedButtons: Qt.AllButtons
+      onPressed: (mouse) => mouse.accepted = true
+    }
+
+    Column {
+      anchors.fill: parent
+      anchors.margins: 6
+      spacing: 6
+
+      // Tab bar: Color | Raster | Texture | Vector | Settings (matches desktop screenshot)
+      Row {
+        width: parent.width
+        spacing: 2
+        Repeater {
+          model: ["Color", "Raster", "Texture", "Vector", "Settings"]
+          delegate: StudioBtn {
+            height: 22
+            leftPadding: 5
+            rightPadding: 5
+            active: root.styleEditorTab === modelData
+            text: modelData
+            onClicked: root.styleEditorTab = modelData
+          }
+        }
+        Item { width: 4; height: 1 }
+        StudioBtn {
+          width: 20
+          height: 22
+          leftPadding: 0
+          rightPadding: 0
+          text: "X"
+          onClicked: {
+            root.paletteOpen = false
+            root.hexWheelOpen = false
+          }
+        }
+      }
+
+      // COLOR TAB: Hexagon hue selector + SV triangle + Alpha bar + live color box
+      Column {
+        visible: root.styleEditorTab === "Color"
+        width: parent.width
+        spacing: 6
+
+        Row {
+          width: parent.width
+          spacing: 6
+
+          // Pointy-top Hexagon Hue Wheel (matches desktop screenshot #1)
+          Item {
+            width: 118
+            height: 116
+            Canvas {
+              id: hexRingCanvas
+              anchors.fill: parent
+              onPaint: {
+                const ctx = getContext("2d")
+                const cx = width * 0.5
+                const cy = height * 0.5
+                const R = Math.min(width, height) * 0.47
+                ctx.clearRect(0, 0, width, height)
+
+                ctx.save()
+                ctx.beginPath()
+                for (let k = 0; k < 6; ++k) {
+                  const a = (Math.PI / 3.0) * k - Math.PI / 2.0
+                  const vx = cx + R * Math.cos(a)
+                  const vy = cy + R * Math.sin(a)
+                  if (k === 0) ctx.moveTo(vx, vy)
+                  else ctx.lineTo(vx, vy)
+                }
+                ctx.closePath()
+                ctx.clip()
+
+                const steps = 120
+                for (let i = 0; i < steps; ++i) {
+                  const a0 = (i / steps) * Math.PI * 2.0
+                  const a1 = ((i + 1.5) / steps) * Math.PI * 2.0
+                  ctx.beginPath()
+                  ctx.moveTo(cx, cy)
+                  ctx.arc(cx, cy, R * 1.08, a0, a1)
+                  ctx.closePath()
+                  ctx.fillStyle = "hsl(" + ((i / steps) * 360.0) + ", 100%, 50%)"
+                  ctx.fill()
+                }
+                const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, R)
+                g.addColorStop(0.0, "rgba(0,0,0,1.0)")
+                g.addColorStop(0.75, "rgba(0,0,0,0.0)")
+                ctx.fillStyle = g
+                ctx.fillRect(0, 0, width, height)
+                ctx.restore()
+
+                const th = root.hexHue * Math.PI * 2.0
+                const rx = cx + Math.cos(th) * (R * 0.72)
+                const ry = cy + Math.sin(th) * (R * 0.72)
+                ctx.strokeStyle = "#FFFFFF"
+                ctx.lineWidth = 1.5
+                ctx.strokeRect(rx - 3, ry - 3, 6, 6)
+              }
+            }
+            MouseArea {
+              anchors.fill: parent
+              preventStealing: true
+              function pickHue(mx, my) {
+                let a = Math.atan2(my - height * 0.5, mx - width * 0.5) / (Math.PI * 2.0)
+                if (a < 0.0) a += 1.0
+                root.hexHue = a
+                tahomaHexColorPanel.syncBrushColor()
+              }
+              onPressed: (mouse) => pickHue(mouse.x, mouse.y)
+              onPositionChanged: (mouse) => pickHue(mouse.x, mouse.y)
+            }
+          }
+
+          // Right-hand Saturation / Value triangle (matches desktop screenshot #1)
+          Item {
+            width: 114
+            height: 116
+            Canvas {
+              id: svTriCanvas
+              anchors.fill: parent
+              onPaint: {
+                const ctx = getContext("2d")
+                ctx.clearRect(0, 0, width, height)
+                ctx.save()
+                ctx.beginPath()
+                ctx.moveTo(0, 0)
+                ctx.lineTo(width, 0)
+                ctx.lineTo(width, height)
+                ctx.closePath()
+                ctx.clip()
+
+                const hueCol = Qt.hsva(root.hexHue, 1.0, 1.0, 1.0).toString()
+                const hGrad = ctx.createLinearGradient(0, 0, width, 0)
+                hGrad.addColorStop(0.0, "#FFFFFF")
+                hGrad.addColorStop(1.0, hueCol)
+                ctx.fillStyle = hGrad
+                ctx.fillRect(0, 0, width, height)
+
+                const vGrad = ctx.createLinearGradient(0, 0, 0, height)
+                vGrad.addColorStop(0.0, "rgba(0,0,0,0)")
+                vGrad.addColorStop(1.0, "rgba(0,0,0,1)")
+                ctx.fillStyle = vGrad
+                ctx.fillRect(0, 0, width, height)
+                ctx.restore()
+
+                const px = root.hexSat * width
+                const py = (1.0 - root.hexVal) * height
+                ctx.strokeStyle = "#FFFFFF"
+                ctx.lineWidth = 1.5
+                ctx.strokeRect(px - 3, py - 3, 6, 6)
+              }
+            }
+            MouseArea {
+              anchors.fill: parent
+              preventStealing: true
+              function pickSv(mx, my) {
+                root.hexSat = Math.max(0.0, Math.min(1.0, mx / Math.max(1.0, width)))
+                root.hexVal = Math.max(0.0, Math.min(1.0, 1.0 - (my / Math.max(1.0, height))))
+                tahomaHexColorPanel.syncBrushColor()
+              }
+              onPressed: (mouse) => pickSv(mouse.x, mouse.y)
+              onPositionChanged: (mouse) => pickSv(mouse.x, mouse.y)
+            }
+          }
+        }
+
+        // Single A (0..255) alpha bar matching desktop screenshot #1
+        Row {
+          width: parent.width
+          spacing: 6
+          Text {
+            anchors.verticalCenter: parent.verticalCenter
+            color: "#DCDCDC"
+            font.pixelSize: 10
+            text: "A  " + root.styleAlpha
+          }
+          Slider {
+            width: parent.width - 46
+            height: 20
+            from: 0
+            to: 255
+            stepSize: 1
+            value: root.styleAlpha
+            onMoved: {
+              root.styleAlpha = Math.round(value)
+              tahomaHexColorPanel.syncBrushColor()
+            }
+          }
+        }
+
+        Rectangle {
+          width: parent.width
+          height: 44
+          color: appStudio.brushColor
+          border.color: "#151515"
+          border.width: 1
+        }
+      }
+
+      // RASTER TAB: "- Classic" header + white preview cards matching desktop screenshot
+      Column {
+        visible: root.styleEditorTab === "Raster"
+        width: parent.width
+        spacing: 4
+
+        Text {
+          color: "#E0E0E0"
+          font.pixelSize: 10
+          text: "- Classic"
+        }
+
+        Grid {
+          width: parent.width
+          columns: 3
+          spacing: 3
+          Repeater {
+            model: [
+              { name: "nobrush", sz: 4.0, hard: 100, smooth: 0, kind: "none" },
+              { name: "blend+paint", sz: 12.0, hard: 55, smooth: 25, kind: "blend" },
+              { name: "blending-knife", sz: 16.0, hard: 35, smooth: 30, kind: "knife" },
+              { name: "blur", sz: 14.0, hard: 20, smooth: 50, kind: "blur" },
+              { name: "brush", sz: 8.27, hard: 100, smooth: 0, kind: "brush" },
+              { name: "bulk", sz: 24.0, hard: 95, smooth: 10, kind: "bulk" }
+            ]
+            delegate: Rectangle {
+              width: Math.floor((parent.width - 6) / 3)
+              height: 66
+              color: modelData.kind === "blend" || modelData.kind === "knife" ? "#7C97AB" : "#F5F5F5"
+              border.color: root.activeRasterPreset === modelData.name ? "#B85BA4" : "#222222"
+              border.width: root.activeRasterPreset === modelData.name ? 2 : 1
+              clip: true
+
+              Canvas {
+                anchors.fill: parent
+                anchors.bottomMargin: 13
+                onPaint: {
+                  const ctx = getContext("2d")
+                  ctx.clearRect(0, 0, width, height)
+                  if (modelData.kind === "none") {
+                    ctx.strokeStyle = "#CC2211"
+                    ctx.lineWidth = 2.5
+                    ctx.beginPath()
+                    ctx.moveTo(6, 6); ctx.lineTo(width - 6, height - 4)
+                    ctx.moveTo(width - 6, 6); ctx.lineTo(6, height - 4)
+                    ctx.stroke()
+                  } else if (modelData.kind === "brush") {
+                    ctx.strokeStyle = "#111111"
+                    ctx.lineWidth = 4.5
+                    ctx.lineCap = "round"
+                    ctx.beginPath()
+                    ctx.moveTo(10, height * 0.35)
+                    ctx.bezierCurveTo(width * 0.25, height * 0.9, width * 0.5, 4, width * 0.85, height * 0.65)
+                    ctx.stroke()
+                  } else if (modelData.kind === "bulk") {
+                    ctx.strokeStyle = "#111111"
+                    ctx.lineWidth = 10
+                    ctx.lineCap = "round"
+                    ctx.beginPath()
+                    ctx.moveTo(12, height * 0.3)
+                    ctx.bezierCurveTo(width * 0.4, 2, width * 0.55, height * 0.95, width * 0.88, height * 0.6)
+                    ctx.stroke()
+                  } else if (modelData.kind === "blur") {
+                    const g = ctx.createRadialGradient(width * 0.5, height * 0.5, 2, width * 0.5, height * 0.5, width * 0.45)
+                    g.addColorStop(0.0, "rgba(0,0,0,0.85)")
+                    g.addColorStop(1.0, "rgba(0,0,0,0.0)")
+                    ctx.fillStyle = g
+                    ctx.fillRect(0, 0, width, height)
+                  } else {
+                    ctx.strokeStyle = modelData.kind === "knife" ? "rgba(255,255,255,0.75)" : "rgba(35,55,75,0.7)"
+                    ctx.lineWidth = 7
+                    ctx.lineCap = "round"
+                    ctx.beginPath()
+                    ctx.moveTo(8, height * 0.7)
+                    ctx.quadraticCurveTo(width * 0.5, height * 0.15, width - 8, height * 0.65)
+                    ctx.stroke()
+                  }
+                }
+              }
+
+              Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: 13
+                color: root.activeRasterPreset === modelData.name ? "#B85BA4" : "#E8E8E8"
+                Text {
+                  anchors.centerIn: parent
+                  width: parent.width - 2
+                  elide: Text.ElideRight
+                  horizontalAlignment: Text.AlignHCenter
+                  text: modelData.name
+                  color: root.activeRasterPreset === modelData.name ? "#FFFFFF" : "#151515"
+                  font.pixelSize: 8
+                }
+              }
+
+              MouseArea {
+                anchors.fill: parent
+                onClicked: {
+                  root.activeRasterPreset = modelData.name
+                  appStudio.brushSize = modelData.sz
+                  appStudio.brushHardness = modelData.hard
+                  appStudio.brushSmooth = modelData.smooth
+                  root.statusBanner = "Raster: " + modelData.name
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // TEXTURE TAB: "- Textures" header + 6-column swatch grid + "..." custom picker tile
+      Column {
+        visible: root.styleEditorTab === "Texture"
+        width: parent.width
+        spacing: 4
+
+        Text {
+          color: "#E0E0E0"
+          font.pixelSize: 10
+          text: "- Textures"
+        }
+
+        Grid {
+          width: parent.width
+          columns: 6
+          spacing: 2
+          Repeater {
+            model: [
+              { id: "none", c1: "#2A2A2A", c2: "#CC2211" },
+              { id: "slate", c1: "#2C353D", c2: "#506170" },
+              { id: "brick", c1: "#6B4E3D", c2: "#9A745D" },
+              { id: "checker", c1: "#EFEFEF", c2: "#222222" },
+              { id: "dots", c1: "#D9D9D9", c2: "#5C5C5C" },
+              { id: "flame", c1: "#C44D1B", c2: "#F2B63D" },
+              { id: "leaf", c1: "#3E6B2C", c2: "#7CB342" },
+              { id: "bark", c1: "#4E3629", c2: "#85604A" },
+              { id: "sky", c1: "#3B6EA5", c2: "#9CC5F0" },
+              { id: "stone", c1: "#6E6A63", c2: "#A9A297" },
+              { id: "weave", c1: "#B89B72", c2: "#6F5838" },
+              { id: "paper", c1: "#E5DFD3", c2: "#B8AF9E" },
+              { id: "custom", c1: "#F2F2F2", c2: "#CC2211" }
+            ]
+            delegate: Rectangle {
+              width: Math.floor((parent.width - 10) / 6)
+              height: width
+              color: modelData.c1
+              border.color: root.activeTexturePreset === modelData.id ? "#B85BA4" : "#181818"
+              border.width: root.activeTexturePreset === modelData.id ? 2 : 1
+
+              Canvas {
+                visible: modelData.id !== "custom"
+                anchors.fill: parent
+                onPaint: {
+                  const ctx = getContext("2d")
+                  ctx.fillStyle = modelData.c1
+                  ctx.fillRect(0, 0, width, height)
+                  ctx.fillStyle = modelData.c2
+                  if (modelData.id === "none") {
+                    ctx.strokeStyle = "#CC2211"
+                    ctx.lineWidth = 2
+                    ctx.beginPath()
+                    ctx.moveTo(2, 2); ctx.lineTo(width - 2, height - 2)
+                    ctx.moveTo(width - 2, 2); ctx.lineTo(2, height - 2)
+                    ctx.stroke()
+                  } else if (modelData.id === "checker") {
+                    const s = Math.max(4, Math.floor(width / 4))
+                    for (let y = 0; y < height; y += s)
+                      for (let x = 0; x < width; x += s)
+                        if (((x / s) + (y / s)) % 2 === 0)
+                          ctx.fillRect(x, y, s, s)
+                  } else {
+                    for (let y = 2; y < height; y += 6)
+                      for (let x = (y % 12 === 2 ? 2 : 5); x < width; x += 6)
+                        ctx.fillRect(x, y, 3, 3)
+                  }
+                }
+              }
+
+              Text {
+                visible: modelData.id === "custom"
+                anchors.centerIn: parent
+                text: "..."
+                color: "#CC2211"
+                font.pixelSize: 12
+                font.bold: true
+              }
+
+              MouseArea {
+                anchors.fill: parent
+                onClicked: {
+                  if (modelData.id === "custom") {
+                    appStudio.pickSystemSceneFile()
+                  } else {
+                    root.activeTexturePreset = modelData.id
+                    root.statusBanner = "Texture: " + modelData.id
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // VECTOR TAB: Tahoma2D vector stroke styles (separate from Settings)
+      Column {
+        visible: root.styleEditorTab === "Vector"
+        width: parent.width
+        spacing: 4
+
+        Text {
+          color: "#E0E0E0"
+          font.pixelSize: 10
+          text: "- Vector Styles"
+        }
+
+        Grid {
+          width: parent.width
+          columns: 3
+          spacing: 3
+          Repeater {
+            model: ["Plain", "Airbrush", "Blot", "Calligraphic", "Chalk", "Stipple"]
+            delegate: Rectangle {
+              width: Math.floor((parent.width - 6) / 3)
+              height: 62
+              color: "#F5F5F5"
+              border.color: root.activeVectorPreset === modelData ? "#B85BA4" : "#222222"
+              border.width: root.activeVectorPreset === modelData ? 2 : 1
+              Canvas {
+                anchors.fill: parent
+                anchors.bottomMargin: 13
+                onPaint: {
+                  const ctx = getContext("2d")
+                  ctx.clearRect(0, 0, width, height)
+                  ctx.strokeStyle = "#111111"
+                  ctx.lineCap = "round"
+                  ctx.lineWidth = modelData === "Calligraphic" ? 6 : (modelData === "Airbrush" ? 8 : 3)
+                  ctx.beginPath()
+                  ctx.moveTo(8, height * 0.65)
+                  ctx.quadraticCurveTo(width * 0.5, height * 0.15, width - 8, height * 0.5)
+                  ctx.stroke()
+                }
+              }
+              Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: 13
+                color: root.activeVectorPreset === modelData ? "#B85BA4" : "#E8E8E8"
+                Text {
+                  anchors.centerIn: parent
+                  text: modelData
+                  color: root.activeVectorPreset === modelData ? "#FFFFFF" : "#151515"
+                  font.pixelSize: 8
+                }
+              }
+              MouseArea {
+                anchors.fill: parent
+                onClicked: {
+                  root.activeVectorPreset = modelData
+                  appStudio.processVectorLevel("Convert to Vectors...")
+                  root.statusBanner = "Vector style: " + modelData
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // SETTINGS TAB: Autopaint for Lines checkbox matching desktop screenshot
+      Column {
+        visible: root.styleEditorTab === "Settings"
+        width: parent.width
+        spacing: 8
+        topPadding: 8
+        CheckBox {
+          checked: root.autopaintLines
+          text: "Autopaint for Lines"
+          onToggled: {
+            root.autopaintLines = checked
+            root.statusBanner = "Autopaint for Lines: " + (checked ? "ON" : "OFF")
+          }
+        }
+      }
+
+      // Shared bottom palette swatch row ("colors")
+      Row {
+        width: parent.width
+        spacing: 4
+        Repeater {
+          model: ["#000000", "#FFFFFF", "#D44D2B", "#2D7A4D", "#2B6CB0", "#E8B931", "#8F4A73"]
+          delegate: Rectangle {
+            width: 28
+            height: 24
+            color: modelData
+            border.color: "#121212"
+            border.width: 1
+            MouseArea {
+              anchors.fill: parent
+              onClicked: {
+                appStudio.brushColor = modelData
+                root.statusBanner = "Color: " + modelData
+              }
+            }
+          }
+        }
       }
     }
   }

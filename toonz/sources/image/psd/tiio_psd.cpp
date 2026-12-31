@@ -1,3 +1,11 @@
+#include <QString>
+struct QTextCodec {
+  static QTextCodec *codecForName(const char *) { return nullptr; }
+  QByteArray fromUnicode(const QString &s) const { return s.toUtf8(); }
+  QString toUnicode(const char *s, int len = -1) const {
+    return len < 0 ? QString::fromLatin1(s) : QString::fromLatin1(s, len);
+  }
+};
 #include "tiio_psd.h"
 #include "trasterimage.h"
 #include "timageinfo.h"
