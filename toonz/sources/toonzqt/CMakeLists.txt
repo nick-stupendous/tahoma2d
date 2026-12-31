@@ -216,7 +216,7 @@ if(WITH_TRANSLATION)
     add_translation(toonzqt ${HEADERS} ${SOURCES})
 endif()
 
-get_target_property(QW_LOC Qt5::Widgets INTERFACE_INCLUDE_DIRECTORIES)
+get_target_property(QW_LOC Qt6::Widgets INTERFACE_INCLUDE_DIRECTORIES)
 
 set(CMAKE_INCLUDE_CURRENT_DIR ON)
 
@@ -258,4 +258,4 @@ elseif(BUILD_ENV_UNIXLIKE)
     endif()
 endif()
 
-target_link_libraries(toonzqt Qt5::Core Qt5::Gui Qt5::Widgets Qt5::Network Qt5::OpenGL Qt5::Svg ${EXTRA_LIBS} ${GL_LIB})
+target_link_libraries(toonzqt Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::OpenGL Qt6::Svg ${EXTRA_LIBS} ${GL_LIB})

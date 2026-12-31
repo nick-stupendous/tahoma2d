@@ -1,3 +1,4 @@
+#include <QRecursiveMutex>
 
 
 // TnzCore includes
@@ -248,7 +249,7 @@ TPalette::TPalette()
     , m_isCleanupPalette(false)
     , m_currentFrame(-1)
     , m_dirtyFlag(false)
-    , m_mutex(QMutex::Recursive)
+    , m_mutex()
     , m_isLocked(false)
     , m_askOverwriteFlag(false)
     , m_shortcutScopeIndex(0)

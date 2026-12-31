@@ -6,6 +6,10 @@ cmake_minimum_required(VERSION 2.8.11)
 set(CMAKE_BUILD_TYPE_INIT Release)
 
 project(Tahoma2D)
+include_directories(BEFORE "${CMAKE_BINARY_DIR}/android_compat")
+include_directories(SYSTEM "/home/nick/Qt/6.8.3/android_arm64_v8a/include/QtWidgets")
+include_directories(SYSTEM "/home/nick/Qt/6.8.3/android_arm64_v8a/include/QtOpenGLWidgets")
+include_directories(SYSTEM "/usr/include")
 
 
 #-----------------------------------------------------------------------------
@@ -210,7 +214,7 @@ elseif(BUILD_ENV_UNIXLIKE)
     else()
         set(PLATFORM 32)
     endif()
-    if(CMAKE_SYSTEM_NAME MATCHES "Linux")
+    if(CMAKE_SYSTEM_NAME MATCHES "Linux|Android")
         add_definitions(
             -DLINUX
             -DTARGET_OS_LINUX
@@ -229,7 +233,7 @@ elseif(BUILD_ENV_UNIXLIKE)
 
     set(CMAKE_CXX_STANDARD 17)
 
-    find_package(Qt5Widgets)
+    find_package(Qt6 COMPONENTS Core Gui Widgets)
 
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -std=c++17")
     if (NOT (CMAKE_CXX_COMPILER_ID STREQUAL "Clang"))
@@ -265,28 +269,15 @@ include_directories(
 )
 
 # Find the QtWidgets library
-find_package(Qt5 REQUIRED
+find_package(Qt6 REQUIRED
     Core
     Gui
     Network
     OpenGL
     Svg
     Xml
-    Script
     Widgets
-    PrintSupport
-    LinguistTools
-    Multimedia
-    MultimediaWidgets
-    SerialPort
-    UiTools
 )
-
-set(QT_MINIMUM_VERSION 5.5.0)
-if(Qt5Core_VERSION VERSION_LESS QT_MINIMUM_VERSION)
-    MESSAGE(FATAL_ERROR "Minimum supported Qt version: ${QT_MINIMUM_VERSION}.
-    Installed version: ${Qt5Core_VERSION}")
-endif()
 unset(QT_MINIMUM_VERSION)
 
 
@@ -332,8 +323,8 @@ if(WITH_CANON)
     )
 endif()
 
-get_target_property(QtCore_location Qt5::Core LOCATION)
-get_target_property(QtWidget_location Qt5::Widgets LOCATION)
+get_target_property(QtCore_location Qt6::Core LOCATION)
+get_target_property(QtWidget_location Qt6::Widgets LOCATION)
 message(STATUS "Qt Core Location:" ${QtCore_location})
 
 macro(_find_toonz_library OUT_LIB_LIST IN_LIB_LIST)
@@ -683,7 +674,23 @@ if(WITH_TRANSLATION)
             )
         endforeach()
 
-        qt5_create_translation(message ${translation} ${ARGN})
+        macro(qt5_wrap_cpp)
+  qt6_wrap_cpp(${ARGN})
+endmacro()
+macro(qt5_wrap_ui)
+  qt6_wrap_ui(${ARGN})
+endmacro()
+macro(qt5_add_resources)
+  qt6_add_resources(${ARGN})
+endmacro()
+foreach(_opt_qt Qt6::Multimedia Qt6::Script Qt6::PrintSupport Qt6::MultimediaWidgets Qt6::SerialPort Qt6::UiTools)
+  if(NOT TARGET ${_opt_qt})
+    add_library(${_opt_qt} INTERFACE IMPORTED)
+  endif()
+endforeach()
+function(qt5_create_translation)
+endfunction()
+qt5_create_translation(message ${translation} ${ARGN})
 
         add_custom_target("translation_${module}" DEPENDS ${message})
         set_target_properties("translation_${module}" PROPERTIES

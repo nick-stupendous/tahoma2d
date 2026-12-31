@@ -1,3 +1,10 @@
+#include <QPointer>
+#include <QThread>
+#include <atomic>
+#include <QTimer>
+#include <QDateTime>
+#include <QSet>
+#include <QRegularExpression>
 #include <algorithm>
 #include <QHash>
 #include <QJSEngine>
@@ -144,7 +151,7 @@ MobileStudioBridge::MobileStudioBridge(QObject *parent) : QObject(parent) {
   for (int i = 0; i < 4; ++i)
     m_frames.append(makeBlankFrame());
 
-  m_brushColor = QColor(QStringLiteral("#1E1B24"));
+  m_brushColor = QStringLiteral("#000000");
   if (m_brushSize < 4.0) m_brushSize = 6.0;
   initEngineScene();
 
@@ -262,7 +269,14 @@ void MobileStudioBridge::pushUndoSnapshot() {
   if (m_undoStack.size() >= kMaxUndo)
     m_undoStack.removeFirst();
   m_undoStack.append(m_frames[m_currentFrame]);
+  while (m_undoStack.size() > 20)
+    m_undoStack.removeFirst();
   m_redoStack.clear();
+
+  while (m_undoStack.size() > 20)
+    m_undoStack.removeFirst();
+  while (m_redoStack.size() > 20)
+    m_redoStack.removeFirst();
 }
 
 void MobileStudioBridge::setActiveTool(const QString &tool) {
@@ -323,6 +337,11 @@ void MobileStudioBridge::setPenOnly(bool enabled) {
 }
 
 void MobileStudioBridge::beginStroke(qreal x, qreal y) {
+  if (m_activeTool.contains(QStringLiteral("type"), Qt::CaseInsensitive) ||
+      m_activeTool.contains(QStringLiteral("text"), Qt::CaseInsensitive) ||
+      m_activeTool.contains(QStringLiteral("select"), Qt::CaseInsensitive))
+    return;
+
   if (!m_frames.isEmpty()) {
     const QPointF mapped = denormToFrame(m_frames[m_currentFrame], x, y);
     x = mapped.x();
@@ -378,6 +397,14 @@ void MobileStudioBridge::beginStroke(qreal x, qreal y) {
 void MobileStudioBridge::appendPoint(qreal x, qreal y) {
   if (!m_stroking || m_frames.isEmpty())
     return;
+  if (m_activeTool.contains(QStringLiteral("fill"), Qt::CaseInsensitive))
+    return;
+  if (m_activeTool.contains(QStringLiteral("type"), Qt::CaseInsensitive) ||
+      m_activeTool.contains(QStringLiteral("text"), Qt::CaseInsensitive) ||
+      m_activeTool.contains(QStringLiteral("select"), Qt::CaseInsensitive))
+    return;
+  if (qHypot(x - m_lastPt.x(), y - m_lastPt.y()) < 0.0012)
+    return;
   if (!m_frames.isEmpty()) {
     const QPointF mapped = denormToFrame(m_frames[m_currentFrame], x, y);
     x = mapped.x();
@@ -412,7 +439,12 @@ void MobileStudioBridge::appendPoint(qreal x, qreal y) {
       m_activeTool == QStringLiteral("iron")) {
     applyLocalDeform(m_frames[m_currentFrame], m_activeTool, m_lastPt, nextPt, m_brushSize * 6.0);
     m_lastPt = nextPt;
+    const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+  const bool erasingNow = m_activeTool.contains(QStringLiteral("eras"), Qt::CaseInsensitive);
+  if (erasingNow && (nowMs - m_lastEmitMs >= 16)) {
+    m_lastEmitMs = nowMs;
     emit canvasReset();
+  }
     return;
   }
 
@@ -500,6 +532,7 @@ void MobileStudioBridge::appendPoint(qreal x, qreal y) {
 }
 
 void MobileStudioBridge::endStroke() {
+  m_lastEmitMs = QDateTime::currentMSecsSinceEpoch();
   if (!m_stroking)
     return;
   m_stroking = false;
@@ -563,6 +596,8 @@ void MobileStudioBridge::redo() {
   if (m_redoStack.isEmpty())
     return;
   m_undoStack.append(m_frames[m_currentFrame]);
+  while (m_undoStack.size() > 20)
+    m_undoStack.removeFirst();
   m_frames[m_currentFrame] = m_redoStack.takeLast();
   emit canvasReset();
 }
@@ -601,74 +636,500 @@ static void mirrorSavedFileToPreferredFolder(const QString &localPath, const QSt
 #endif
 }
 
+static std::atomic_bool g_saveInFlight{false};
+
 bool MobileStudioBridge::saveScene(const QString &tnzPath) {
-  QString outPath = tnzPath.trimmed();
-  if (outPath.isEmpty())
-    outPath = m_scenePath;
-  if (outPath.isEmpty())
-    outPath = currentProjectDir() + QStringLiteral("/scenes/untitled1.tnz");
+  if (m_stroking)
+    endStroke();
 
-  const QFileInfo fi(outPath);
-  QDir().mkpath(fi.absolutePath());
+  const QString projDir = currentProjectDir();
+  const QString scenesDir = projDir + QStringLiteral("/scenes");
+  const QString extrasDir = projDir + QStringLiteral("/extras");
+  QDir().mkpath(scenesDir);
+  QDir().mkpath(extrasDir);
 
-  const QString base = fi.absolutePath() + QLatin1Char('/') + fi.completeBaseName();
-  for (int i = 0; i < m_frames.size(); ++i)
-    m_frames[i].save(base + QStringLiteral("_f%1.png").arg(i + 1), "PNG");
+  if (m_scenePath.isEmpty())
+    m_scenePath = scenesDir + QStringLiteral("/untitled1.tnz");
 
-  QFile f(outPath);
-  if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text))
-    return false;
-  const QByteArray xml =
-      QStringLiteral(
-          "<tnz framecount=\"%1\" version=\"71.1\">\n"
-          "  <properties>\n"
-          "    <cameras><camera><cameraRes>%2 %3</cameraRes></camera></cameras>\n"
-          "    <fps>%4</fps>\n"
-          "  </properties>\n"
-          "</tnz>\n")
-          .arg(m_frames.size())
-          .arg(qMax(1, m_surfaceSize.width()))
-          .arg(qMax(1, m_surfaceSize.height()))
-          .arg(m_fps)
-          .toUtf8();
-  f.write(xml);
-  f.close();
+  const QString scenePathCopy = m_scenePath;
+  const QString importedName = QFileInfo(scenePathCopy).fileName();
+  const QString canonicalScene =
+      importedName.endsWith(QStringLiteral(".tnz"), Qt::CaseInsensitive)
+          ? (scenesDir + QLatin1Char('/') + importedName)
+          : (scenesDir + QStringLiteral("/untitled1.tnz"));
 
-  m_scenePath = outPath;
-  emit scenePathChanged();
-  emit projectsChanged();
-  emit browseChanged();
-  mirrorSavedFileToPreferredFolder(m_scenePath, QStringLiteral("scenes"));
+  // Update QSettings immediately so Startup & Recent reflect the save right away
+  {
+    QSettings st;
+    QStringList savedList = st.value(QStringLiteral("savedScenes")).toStringList();
+    const QString targetKey = QFileInfo(canonicalScene).fileName().toLower();
+    for (int si = savedList.size() - 1; si >= 0; --si) {
+      if (QFileInfo(savedList[si]).fileName().toLower() == targetKey)
+        savedList.removeAt(si);
+    }
+    savedList.prepend(canonicalScene);
+    while (savedList.size() > 20)
+      savedList.removeLast();
+    QStringList unsaved = st.value(QStringLiteral("openedRecentScenes")).toStringList();
+    unsaved.removeAll(canonicalScene);
+    unsaved.removeAll(scenePathCopy);
+    st.setValue(QStringLiteral("savedScenes"), savedList);
+    st.setValue(QStringLiteral("openedRecentScenes"), unsaved);
+    st.setValue(QStringLiteral("lastSavedScenePath"), canonicalScene);
+  }
+
+  if (g_saveInFlight.exchange(true))
+    return true;
+
+  // Deep-copy only non-null frames onto a pure-C++ worker thread (no JNI off UI thread)
+  QVector<QImage> framesSnapshot;
+  framesSnapshot.reserve(m_frames.size());
+  for (const QImage &img : m_frames)
+    framesSnapshot.append(img.isNull() ? QImage() : img.copy());
+  const int fpsCopy = qBound(1, m_fps, 120);
+  const QString besideExtras =
+      QFileInfo(QFileInfo(scenePathCopy).absolutePath()).absolutePath() + QStringLiteral("/extras");
+
+  QPointer<MobileStudioBridge> self(this);
+  auto *worker = QThread::create([self, framesSnapshot, fpsCopy, extrasDir, besideExtras, scenePathCopy, canonicalScene]() {
+    QDir().mkpath(extrasDir);
+    if (besideExtras != extrasDir)
+      QDir().mkpath(besideExtras);
+
+    const QString lvlName = QStringLiteral("A");
+    QString cellsXml;
+    for (int i = 0; i < framesSnapshot.size(); ++i) {
+      const int fid = i + 1;
+      const QString fname = QStringLiteral("%1.%2.png")
+                                .arg(lvlName)
+                                .arg(fid, 4, 10, QLatin1Char('0'));
+      const QString localPng = extrasDir + QLatin1Char('/') + fname;
+      if (!framesSnapshot[i].isNull()) {
+        const QImage rgba = (framesSnapshot[i].format() == QImage::Format_RGBA8888)
+                                ? framesSnapshot[i]
+                                : framesSnapshot[i].convertToFormat(QImage::Format_RGBA8888);
+        rgba.save(localPng, "PNG", 95);
+        if (besideExtras != extrasDir) {
+          const QString dupPng = besideExtras + QLatin1Char('/') + fname;
+          QFile::remove(dupPng);
+          QFile::copy(localPng, dupPng);
+        }
+      }
+      cellsXml += QStringLiteral(
+          "          <cell>\n"
+          "            %1 1 <level id='1'/>%2 0\n"
+          "          </cell>\n")
+          .arg(i)
+          .arg(fid, 4, 10, QLatin1Char('0'));
+    }
+
+    const QString tnzXml = QStringLiteral(
+        "<tnz framecount=\"%1\" version=\"71.1\">\n"
+        "  <properties>\n"
+        "    <frameRate>%2</frameRate>\n"
+        "  </properties>\n"
+        "  <levelSet>\n"
+        "    <levels>\n"
+        "      <level id='1'>\n"
+        "        %3\n"
+        "        <info dpix=\"120.000000\" dpiy=\"120.000000\"/>\n"
+        "        <path>\n"
+        "          \"+extras/%3..png\"\n"
+        "        </path>\n"
+        "      </level>\n"
+        "    </levels>\n"
+        "  </levelSet>\n"
+        "  <xsheet>\n"
+        "    <columns>\n"
+        "      <levelColumn id='2'>\n"
+        "        <cells>\n"
+        "%4"
+        "        </cells>\n"
+        "      </levelColumn>\n"
+        "    </columns>\n"
+        "  </xsheet>\n"
+        "</tnz>\n")
+        .arg(qMax(1, int(framesSnapshot.size())))
+        .arg(fpsCopy)
+        .arg(lvlName)
+        .arg(cellsXml);
+
+    for (const QString &dst : {scenePathCopy, canonicalScene}) {
+      QFile out(dst);
+      if (out.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+        out.write(tnzXml.toUtf8());
+        out.close();
+      }
+    }
+
+    g_saveInFlight.store(false);
+    if (self) {
+      QTimer::singleShot(150, self.data(), [canonicalScene]() {
+        mirrorSavedFileToPreferredFolder(canonicalScene, QStringLiteral("scenes"));
+      });
+    }
+  });
+  QObject::connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+  worker->start();
   return true;
 }
 
+
+static QString preferredUserFolder() {
+#ifdef Q_OS_ANDROID
+  QJniObject jPref = QJniObject::getStaticObjectField(
+      "io/github/nickstupendous/tahoma2dmobile/TahomaMobileActivity",
+      "preferredFolderPath", "Ljava/lang/String;");
+  if (jPref.isValid()) {
+    const QString p = jPref.toString().trimmed();
+    if (!p.isEmpty())
+      return p;
+  }
+#endif
+  return QString();
+}
+
 bool MobileStudioBridge::loadScene(const QString &tnzPath) {
-  QString inPath = tnzPath.trimmed();
-  if (inPath.startsWith(QStringLiteral("file://")))
-    inPath = QUrl(inPath).toLocalFile();
-  const QFileInfo fi(inPath);
-  if (!fi.exists())
+  QString path = tnzPath.trimmed();
+  if (path.startsWith(QStringLiteral("file://")))
+    path = QUrl(path).toLocalFile();
+  if (path.isEmpty() || !QFileInfo::exists(path))
     return false;
 
-  const QString base = fi.absolutePath() + QLatin1Char('/') + fi.completeBaseName();
-  QVector<QImage> loadedFrames;
-  for (int i = 1; i <= 500; ++i) {
-    const QString fp = base + QStringLiteral("_f%1.png").arg(i);
-    if (!QFileInfo::exists(fp))
-      break;
-    QImage img(fp);
-    if (!img.isNull())
-      loadedFrames.append(img.convertToFormat(QImage::Format_ARGB32_Premultiplied));
+  m_scenePath = path;
+  {
+    QSettings st;
+    QStringList unsaved = st.value(QStringLiteral("openedRecentScenes")).toStringList();
+    unsaved.removeAll(path);
+    unsaved.prepend(path);
+    while (unsaved.size() > 20)
+      unsaved.removeLast();
+    st.setValue(QStringLiteral("openedRecentScenes"), unsaved);
+    st.sync();
   }
-  if (loadedFrames.isEmpty())
-    loadedFrames.append(makeBlankFrame());
+  QString xmlText;
+  QFile tnzFile(path);
+  if (tnzFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
+    xmlText = QString::fromUtf8(tnzFile.readAll());
+    tnzFile.close();
+  }
 
-  m_frames = std::move(loadedFrames);
-  m_currentFrame = 0;
+  // Extract FPS from Tahoma2D / OpenToonz XML (<frameRate>24</frameRate> or <fps>24</fps>)
+  QRegularExpression fpsRe(
+      QStringLiteral("<(?:frameRate|fps)>\\s*([0-9]+(?:\\.[0-9]+)?)\\s*</(?:frameRate|fps)>"),
+      QRegularExpression::CaseInsensitiveOption);
+  const QRegularExpressionMatch fpsMatch = fpsRe.match(xmlText);
+  if (fpsMatch.hasMatch()) {
+    const int parsedFps = qRound(fpsMatch.captured(1).toDouble());
+    if (parsedFps >= 1 && parsedFps <= 120)
+      m_fps = parsedFps;
+  }
+
+  // Index raster drawings under the .tnz folder, synced_tree (preferred SAF folder), and imported/
+  const QString appData = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+  const QStringList searchRoots = {
+      currentProjectDir() + QStringLiteral("/extras"),
+      QFileInfo(path).absolutePath(),
+      QFileInfo(QFileInfo(path).absolutePath()).absolutePath(),
+      preferredUserFolder(),
+      preferredUserFolder().isEmpty() ? QString() : (preferredUserFolder() + QStringLiteral("/extras")),
+      QFileInfo(QFileInfo(path).absolutePath()).absolutePath() + QStringLiteral("/extras"),
+      QStringLiteral("/sdcard/jack/extras"),
+      QStringLiteral("/sdcard/Tahoma2d/extras"),
+      appData + QStringLiteral("/synced_tree"),
+      appData + QStringLiteral("/synced_tree/extras"),
+      appData + QStringLiteral("/imported"),
+  };
+  const QStringList imgFilters = {
+      QStringLiteral("*.png"), QStringLiteral("*.jpg"),
+      QStringLiteral("*.jpeg"), QStringLiteral("*.webp"),
+      QStringLiteral("*.bmp"), QStringLiteral("*.tif"),
+  };
+
+  QHash<QString, QString> byName;
+  QStringList fallbackImages;
+  for (const QString &rootDir : searchRoots) {
+    if (rootDir.isEmpty() || !QDir(rootDir).exists())
+      continue;
+    QDirIterator it(rootDir, imgFilters, QDir::Files, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+      const QString fp = it.next();
+      const QString lowerName = QFileInfo(fp).fileName().toLower();
+      if (!byName.contains(lowerName))
+        byName.insert(lowerName, fp);
+      if (!lowerName.contains(QStringLiteral("screenshot")) && !fallbackImages.contains(fp))
+        fallbackImages.append(fp);
+    }
+  }
+  std::sort(fallbackImages.begin(), fallbackImages.end());
+
+  // Collect image filenames explicitly referenced inside the .tnz XML
+  QStringList matchedPaths;
+  QRegularExpression refRe(
+      QStringLiteral("([A-Za-z0-9_.\\- ]+\\.(?:png|jpg|jpeg|webp|bmp|tif))"),
+      QRegularExpression::CaseInsensitiveOption);
+  auto itRef = refRe.globalMatch(xmlText);
+  QSet<QString> seen;
+  while (itRef.hasNext()) {
+    const QString fname = QFileInfo(itRef.next().captured(1).trimmed()).fileName().toLower();
+    if (byName.contains(fname) && !seen.contains(fname)) {
+      seen.insert(fname);
+      matchedPaths.append(byName.value(fname));
+    }
+  }
+
+  // Also check numbered level prefixes referenced via <path>...</path> (e.g. A.tlv / anim.0001.png)
+  if (matchedPaths.isEmpty()) {
+    QRegularExpression lvlRe(
+        QStringLiteral("<path>\\s*([^<]+)\\s*</path>"),
+        QRegularExpression::CaseInsensitiveOption);
+    auto itLvl = lvlRe.globalMatch(xmlText);
+    while (itLvl.hasNext()) {
+      const QString stem = QFileInfo(itLvl.next().captured(1).trimmed()).baseName().toLower();
+      if (stem.isEmpty())
+        continue;
+      for (const QString &fp : fallbackImages) {
+        if (QFileInfo(fp).fileName().toLower().startsWith(stem) && !matchedPaths.contains(fp))
+          matchedPaths.append(fp);
+      }
+    }
+  }
+
+  // Keep matchedPaths strictly scoped to files referenced by this .tnz (never pull unrelated images)
+
+  // 1. Map each <level id='N'> or id="N" (with multiline <path>) to its numbered image files
+  QHash<QString, QHash<int, QString>> levelDrawings;
+  QRegularExpression numRe(QStringLiteral("([0-9]+)(?=\\.[A-Za-z0-9]+$)"));
+  QRegularExpression levelBlockRe(
+      QStringLiteral("<level\\b[^>]*id=['\"]([^'\"]+)['\"][^>]*>(.*?)</level>"),
+      QRegularExpression::CaseInsensitiveOption | QRegularExpression::DotMatchesEverythingOption);
+  QRegularExpression pathTagRe(
+      QStringLiteral("<path>\\s*([^<]+?)\\s*</path>"),
+      QRegularExpression::CaseInsensitiveOption | QRegularExpression::DotMatchesEverythingOption);
+
+  auto lvlIt = levelBlockRe.globalMatch(xmlText);
+  while (lvlIt.hasNext()) {
+    const QRegularExpressionMatch lm = lvlIt.next();
+    const QString lvlId = lm.captured(1).trimmed();
+    const QRegularExpressionMatch pm = pathTagRe.match(lm.captured(2));
+    if (!pm.hasMatch())
+      continue;
+    QString rawPath = pm.captured(1).trimmed();
+    rawPath.remove(QLatin1Char('"'));
+    rawPath.remove(QLatin1Char('\''));
+    rawPath.replace(QLatin1Char('\\'), QLatin1Char('/'));
+    QString rawStem = QFileInfo(rawPath).completeBaseName().toLower();
+    rawStem.remove(QRegularExpression(QStringLiteral("[._-]+$")));
+    if (rawStem.isEmpty())
+      continue;
+    QRegularExpression seqRe(
+        QStringLiteral("^%1[._-]?([0-9]+)\\.(?:png|jpg|jpeg|webp|bmp|tif)$")
+            .arg(QRegularExpression::escape(rawStem)),
+        QRegularExpression::CaseInsensitiveOption);
+    QHash<int, QString> framesForLevel;
+    for (const QString &fp : fallbackImages) {
+      const QString fn = QFileInfo(fp).fileName().toLower();
+      const QRegularExpressionMatch sm = seqRe.match(fn);
+      if (!sm.hasMatch())
+        continue;
+      const int fid = sm.captured(1).toInt();
+      if (fid > 0 && !framesForLevel.contains(fid))
+        framesForLevel.insert(fid, fp);
+    }
+    if (!framesForLevel.isEmpty())
+      levelDrawings.insert(lvlId, framesForLevel);
+  }
+
+  // 2. Parse each <levelColumn> using Tahoma2D's exact format:
+  //    <cell>\n  startRow duration <level id='10'/>0001 0\n</cell>
+  struct CellSpan {
+    int r0 = 0;
+    int r1 = 0;
+    QString lvlId;
+    int fid = 1;
+    int step = 1;
+  };
+  QVector<QVector<CellSpan>> columns;
+  int maxRowCount = 0;
+
+  QRegularExpression colRe(
+      QStringLiteral("<levelColumn\\b[^>]*>(.*?)</levelColumn>"),
+      QRegularExpression::CaseInsensitiveOption | QRegularExpression::DotMatchesEverythingOption);
+  QRegularExpression cellRe(
+      QStringLiteral("<cell>\\s*([0-9]+)\\s+([0-9]+)\\s+<level\\s+id=['\"]([^'\"]+)['\"]\\s*/>\\s*([0-9-]+)(?:\\s+([0-9]+))?\\s*</cell>"),
+      QRegularExpression::CaseInsensitiveOption | QRegularExpression::DotMatchesEverythingOption);
+
+  auto colIt = colRe.globalMatch(xmlText);
+  while (colIt.hasNext()) {
+    const QString colBody = colIt.next().captured(1);
+    QVector<CellSpan> spans;
+    auto cIt = cellRe.globalMatch(colBody);
+    while (cIt.hasNext()) {
+      const QRegularExpressionMatch cm = cIt.next();
+      const int startRow = qBound(0, cm.captured(1).toInt(), 499);
+      const int duration = qMax(1, cm.captured(2).toInt());
+      CellSpan sp;
+      sp.r0 = startRow;
+      sp.r1 = qBound(startRow, startRow + duration - 1, 499);
+      sp.lvlId = cm.captured(3).trimmed();
+      sp.fid = cm.captured(4).toInt();
+      const int inc = cm.captured(5).isEmpty() ? 0 : cm.captured(5).toInt();
+      sp.step = (inc > 0) ? inc : 999999; // inc=0 holds the exact drawing (e.g. 0001) across duration
+      spans.append(sp);
+      maxRowCount = qMax(maxRowCount, sp.r1 + 1);
+    }
+    if (!spans.isEmpty())
+      columns.append(spans);
+  }
+
+  // 3. Parse Camera1 pegbar keyframes (x, y, scale) with linear interpolation
+  auto parseCamKeys = [&](const QString &channelTag, double defaultVal) -> QVector<QPair<int, double>> {
+    QVector<QPair<int, double>> keys;
+    QRegularExpression pegRe(
+        QStringLiteral("<pegbar\\b[^>]*id=\"Camera1\"[^>]*>(.*?)</pegbar>"),
+        QRegularExpression::CaseInsensitiveOption | QRegularExpression::DotMatchesEverythingOption);
+    const QRegularExpressionMatch pm = pegRe.match(xmlText);
+    if (!pm.hasMatch())
+      return keys;
+    QRegularExpression chRe(
+        QStringLiteral("<%1>(.*?)</%1>").arg(channelTag),
+        QRegularExpression::CaseInsensitiveOption | QRegularExpression::DotMatchesEverythingOption);
+    const QRegularExpressionMatch cm = chRe.match(pm.captured(1));
+    if (!cm.hasMatch())
+      return keys;
+    QRegularExpression kfRe(QStringLiteral("<L>\\s*([0-9]+)\\s+([-0-9.eE]+)"));
+    auto ki = kfRe.globalMatch(cm.captured(1));
+    while (ki.hasNext()) {
+      const QRegularExpressionMatch km = ki.next();
+      keys.append(qMakePair(km.captured(1).toInt(), km.captured(2).toDouble()));
+    }
+    if (keys.isEmpty()) {
+      QRegularExpression defRe(QStringLiteral("<default>\\s*([-0-9.eE]+)"));
+      const QRegularExpressionMatch dm = defRe.match(cm.captured(1));
+      if (dm.hasMatch())
+        keys.append(qMakePair(0, dm.captured(1).toDouble()));
+      else
+        keys.append(qMakePair(0, defaultVal));
+    }
+    std::sort(keys.begin(), keys.end(),
+              [](const auto &a, const auto &b) { return a.first < b.first; });
+    return keys;
+  };
+
+  auto evalKeys = [](const QVector<QPair<int, double>> &keys, int frame, double fallback) -> double {
+    if (keys.isEmpty())
+      return fallback;
+    if (frame <= keys.first().first)
+      return keys.first().second;
+    if (frame >= keys.last().first)
+      return keys.last().second;
+    for (int i = 0; i + 1 < keys.size(); ++i) {
+      if (frame >= keys[i].first && frame <= keys[i + 1].first) {
+        const int span = qMax(1, keys[i + 1].first - keys[i].first);
+        const double t = double(frame - keys[i].first) / span;
+        return keys[i].second + (keys[i + 1].second - keys[i].second) * t;
+      }
+    }
+    return fallback;
+  };
+
+  const auto camXKeys = parseCamKeys(QStringLiteral("x"), 0.0);
+  const auto camYKeys = parseCamKeys(QStringLiteral("y"), 0.0);
+  const auto camScaleKeys = parseCamKeys(QStringLiteral("scale"), 1.0);
+
+  QHash<QString, QImage> imgCache;
+  auto loadImgCached = [&](const QString &fp) -> QImage {
+    if (fp.isEmpty())
+      return QImage();
+    if (!imgCache.contains(fp)) {
+      QImage im(fp);
+      if (!im.isNull() && im.format() != QImage::Format_ARGB32_Premultiplied)
+        im = im.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+      imgCache.insert(fp, im);
+    }
+    return imgCache.value(fp);
+  };
+
+  QVector<QImage> loadedFrames;
+  if (!columns.isEmpty() && maxRowCount > 0) {
+    const int totalRows = qMin(500, maxRowCount);
+    for (int row = 0; row < totalRows; ++row) {
+      QImage canvas(1280, 720, QImage::Format_ARGB32_Premultiplied);
+      canvas.fill(Qt::transparent);
+      QPainter p(&canvas);
+      p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+
+      const double cx = evalKeys(camXKeys, row, 0.0);
+      const double cy = evalKeys(camYKeys, row, 0.0);
+      const double sc = qBound(0.1, evalKeys(camScaleKeys, row, 1.0), 8.0);
+      p.translate(canvas.width() * 0.5 - cx * 12.0, canvas.height() * 0.5 + cy * 12.0);
+      p.scale(1.0 / sc, 1.0 / sc);
+      p.translate(-canvas.width() * 0.5, -canvas.height() * 0.5);
+
+      for (const auto &colSpans : columns) {
+        for (const CellSpan &sp : colSpans) {
+          if (row < sp.r0 || row > sp.r1 || sp.fid <= 0)
+            continue;
+          const int stepIdx = (row - sp.r0) / sp.step;
+          const int wantedFid = sp.fid + stepIdx;
+          const auto &map = levelDrawings.value(sp.lvlId);
+          const QString fp = map.contains(wantedFid) ? map.value(wantedFid) : map.value(sp.fid);
+          const QImage raw = loadImgCached(fp);
+          if (raw.isNull())
+            continue;
+          const QSize fitted = raw.size().scaled(canvas.size(), Qt::KeepAspectRatio);
+          p.drawImage(QRect((canvas.width() - fitted.width()) / 2,
+                            (canvas.height() - fitted.height()) / 2,
+                            fitted.width(), fitted.height()),
+                      raw);
+          break;
+        }
+      }
+      p.end();
+      loadedFrames.append(canvas);
+    }
+  } else {
+    for (const QString &imgPath : matchedPaths) {
+      if (loadedFrames.size() >= 500)
+        break;
+      const QImage raw = loadImgCached(imgPath);
+      if (raw.isNull())
+        continue;
+      QImage canvas(1280, 720, QImage::Format_ARGB32_Premultiplied);
+      canvas.fill(Qt::transparent);
+      const QSize fitted = raw.size().scaled(canvas.size(), Qt::KeepAspectRatio);
+      QPainter p(&canvas);
+      p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+      p.drawImage(QRect((canvas.width() - fitted.width()) / 2,
+                        (canvas.height() - fitted.height()) / 2,
+                        fitted.width(), fitted.height()),
+                  raw);
+      p.end();
+      loadedFrames.append(canvas);
+    }
+  }
+
+  if (loadedFrames.isEmpty()) {
+    int targetCount = 1;
+    QRegularExpression fcRe(
+        QStringLiteral("<(?:framecount|frames)>\\s*([0-9]+)\\s*</(?:framecount|frames)>"),
+        QRegularExpression::CaseInsensitiveOption);
+    const QRegularExpressionMatch fcMatch = fcRe.match(xmlText);
+    if (fcMatch.hasMatch())
+      targetCount = qBound(1, fcMatch.captured(1).toInt(), 500);
+    for (int i = 0; i < targetCount; ++i) {
+      QImage blank(1280, 720, QImage::Format_ARGB32_Premultiplied);
+      blank.fill(Qt::transparent);
+      loadedFrames.append(blank);
+    }
+  }
+
   m_undoStack.clear();
   m_redoStack.clear();
-  m_scenePath = inPath;
-  emit scenePathChanged();
+  m_rigSourceFrame = QImage();
+  m_rigSourceFrameIdx = -1;
+  m_frames = loadedFrames;
+  m_currentFrame = 0;
   emit frameCountChanged();
   emit currentFrameChanged();
   emit canvasReset();
@@ -1403,24 +1864,123 @@ QString MobileStudioBridge::pollImportedFile() {
 }
 
 
-static QString preferredUserFolder() {
-#ifdef Q_OS_ANDROID
-  QJniObject jPref = QJniObject::getStaticObjectField(
-      "io/github/nickstupendous/tahoma2dmobile/TahomaMobileActivity",
-      "preferredFolderPath", "Ljava/lang/String;");
-  if (jPref.isValid()) {
-    const QString p = jPref.toString().trimmed();
-    if (!p.isEmpty())
-      return p;
-  }
-#endif
-  return QString();
+
+
+
+void MobileStudioBridge::resizeSelectionRegion(qreal nx, qreal ny, qreal nw, qreal nh, qreal newW, qreal newH) {
+  if (m_frames.isEmpty() || m_currentFrame < 0 || m_currentFrame < 0 || m_currentFrame >= m_frames.size())
+    return;
+  QImage &frame = m_frames[m_currentFrame];
+  if (frame.isNull())
+    return;
+  const int fw = frame.width();
+  const int fh = frame.height();
+  const QRect srcRect = QRect(
+      qBound(0, int(qRound(nx * fw)), fw - 1),
+      qBound(0, int(qRound(ny * fh)), fh - 1),
+      qMax(2, int(qRound(nw * fw))),
+      qMax(2, int(qRound(nh * fh))))
+      .intersected(QRect(0, 0, fw, fh));
+  if (srcRect.width() < 2 || srcRect.height() < 2)
+    return;
+
+  pushUndoSnapshot();
+  frame.detach();
+  const QImage patch = frame.copy(srcRect);
+  const int dstW = qBound(4, int(qRound(newW * fw)), fw - srcRect.x());
+  const int dstH = qBound(4, int(qRound(newH * fh)), fh - srcRect.y());
+  const QImage scaled = patch.scaled(dstW, dstH, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+
+  QPainter p(&frame);
+  p.setCompositionMode(QPainter::CompositionMode_Source);
+  p.fillRect(srcRect, Qt::transparent);
+  p.drawImage(srcRect.x(), srcRect.y(), scaled);
+  p.end();
+  emit canvasReset();
 }
 
 
+
+void MobileStudioBridge::duplicateFrameRange(int fromFrame1Based, int toFrame1Based, int repeatCount) {
+  if (m_frames.isEmpty())
+    return;
+
+  const int total = int(m_frames.size());
+  const int lo = qBound(1, qMin(fromFrame1Based, toFrame1Based), total) - 1;
+  const int hi = qBound(1, qMax(fromFrame1Based, toFrame1Based), total) - 1;
+  const int reps = qBound(1, repeatCount, 16);
+
+  QVector<QImage> rebuilt;
+  rebuilt.reserve(total + (hi - lo + 1) * reps);
+  for (int i = 0; i <= hi; ++i)
+    rebuilt.append(m_frames[i]);
+  for (int r = 0; r < reps; ++r) {
+    for (int i = lo; i <= hi; ++i)
+      rebuilt.append(m_frames[i]);
+  }
+  for (int i = hi + 1; i < total; ++i)
+    rebuilt.append(m_frames[i]);
+
+  m_frames.swap(rebuilt);
+  m_currentFrame = qBound(0, hi + 1, int(m_frames.size()) - 1);
+  emit frameCountChanged();
+  emit currentFrameChanged();
+  emit canvasReset();
+}
+
+void MobileStudioBridge::deleteFrameRange(int fromFrame1Based, int toFrame1Based) {
+  if (m_frames.isEmpty())
+    return;
+
+  const int total = int(m_frames.size());
+  const int lo = qBound(1, qMin(fromFrame1Based, toFrame1Based), total) - 1;
+  const int hi = qBound(1, qMax(fromFrame1Based, toFrame1Based), total) - 1;
+
+  if (lo == 0 && hi == total - 1) {
+    // Clear the sole remaining frame to pure transparency (alpha = 0), never white
+    QImage empty(m_frames[0].size().isEmpty() ? QSize(1280, 720) : m_frames[0].size(),
+                 QImage::Format_RGBA8888);
+    empty.fill(Qt::transparent);
+    m_frames.clear();
+    m_frames.append(empty);
+    m_currentFrame = 0;
+  } else {
+    QVector<QImage> remaining;
+    remaining.reserve(total - (hi - lo + 1));
+    for (int i = 0; i < total; ++i) {
+      if (i < lo || i > hi)
+        remaining.append(m_frames[i]);
+    }
+    m_frames.swap(remaining);
+    m_currentFrame = qBound(0, lo, int(m_frames.size()) - 1);
+  }
+  emit frameCountChanged();
+  emit currentFrameChanged();
+  emit canvasReset();
+}
+
+QString MobileStudioBridge::lastSavedScene() {
+  QSettings st;
+  const QStringList hidden = st.value(QStringLiteral("clearedRecentScenes")).toStringList();
+  for (const QString &p : st.value(QStringLiteral("savedScenes")).toStringList()) {
+    if (!p.isEmpty() && QFileInfo::exists(p) && !hidden.contains(p))
+      return p;
+  }
+  return QString();
+}
+
 QStringList MobileStudioBridge::recentSceneFiles() {
-  const QStringList hidden = QSettings().value(QStringLiteral("clearedRecentScenes")).toStringList();
+  QSettings st;
+  const QStringList hidden = st.value(QStringLiteral("clearedRecentScenes")).toStringList();
   QStringList out;
+  for (const QString &p : st.value(QStringLiteral("savedScenes")).toStringList()) {
+    if (!p.isEmpty() && QFileInfo::exists(p) && !hidden.contains(p) && !out.contains(p))
+      out.append(p);
+  }
+  for (const QString &p : st.value(QStringLiteral("openedRecentScenes")).toStringList()) {
+    if (!p.isEmpty() && QFileInfo::exists(p) && !hidden.contains(p) && !out.contains(p))
+      out.append(p);
+  }
   const QString appData = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
   const QStringList searchRoots = {
       preferredUserFolder(),
@@ -1442,7 +2002,17 @@ QStringList MobileStudioBridge::recentSceneFiles() {
         out.append(p);
     }
   }
-  return out;
+
+  QStringList uniqueOut;
+  QSet<QString> seenNames;
+  for (const QString &entry : out) {
+    const QString key = QFileInfo(entry).fileName().toLower();
+    if (key.isEmpty() || seenNames.contains(key))
+      continue;
+    seenNames.insert(key);
+    uniqueOut.append(entry);
+  }
+  return uniqueOut;
 }
 
 void MobileStudioBridge::clearRecentSceneFiles() {

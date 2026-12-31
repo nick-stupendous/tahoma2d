@@ -1,3 +1,4 @@
+#include <QTextCodec>
 #include "toonz/txshsimplelevel.h"
 #include "imagebuilders.h"
 

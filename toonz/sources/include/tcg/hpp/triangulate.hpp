@@ -11,7 +11,6 @@
 // OS-specific includes
 #if defined(_WIN32)
 #include "windows.h"
-#include <GL/glu.h>
 #elif defined(MACOSX)
 #include <GLUT/glut.h>
 #elif defined(LINUX) || defined(FREEBSD) || defined(HAIKU)

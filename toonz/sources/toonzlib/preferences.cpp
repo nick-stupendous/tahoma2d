@@ -794,12 +794,11 @@ void Preferences::define(PreferencesItemId id, QString idString,
     if (m_settings->contains(idString) &&
         m_settings->value(idString).canConvert(type)) {
       QMap<QString, QString> pathMap;
-      QAssociativeIterable iterable =
-          m_settings->value(idString).value<QAssociativeIterable>();
-      QAssociativeIterable::const_iterator it        = iterable.begin();
-      const QAssociativeIterable::const_iterator end = iterable.end();
+      const QVariantMap iterable = m_settings->value(idString).toMap();
+      auto it = iterable.constBegin();
+      const auto end = iterable.constEnd();
       for (; it != end; ++it)
-        pathMap.insert(it.key().toString(), it.value().toString());
+        pathMap.insert(it.key(), it.value().toString());
       value.setValue(pathMap);
     }
     break;

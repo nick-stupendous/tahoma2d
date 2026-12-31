@@ -35,6 +35,7 @@
         android:label="Tahoma2D Mobile"
         android:requestLegacyExternalStorage="true">
         <activity
+            android:theme="@style/TahomaLaunchTheme"
             android:name="io.github.nickstupendous.tahoma2dmobile.TahomaMobileActivity"
             android:configChanges="orientation|uiMode|screenLayout|screenSize|smallestScreenSize|layoutDirection|locale|fontScale|keyboard|keyboardHidden|navigation|mcc|mnc|density"
             android:exported="true"
